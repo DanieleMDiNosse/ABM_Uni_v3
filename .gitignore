@@ -214,7 +214,7 @@ data/
 # *.tex
 
 # .npz
-*.npz
+# *.npz
 
 # .pdf
-*.pdf
+# *.pdf

@@ -229,7 +229,28 @@ def load_delta_lvr_data(path: Path) -> pd.DataFrame:
     return df
 
 
-def build_figure(df: pd.DataFrame, style: Mapping[str, Any]) -> go.Figure:
+def build_figure(
+    df: pd.DataFrame,
+    style: Mapping[str, Any],
+    *,
+    cohorts: Mapping[str, str] | None = None,
+) -> go.Figure:
+    """Build a ΔLVR-by-block-size line plot for selected cohorts."""
+
+    selected_cohorts = dict(COHORTS if cohorts is None else cohorts)
+    if not selected_cohorts:
+        raise ValueError("At least one cohort must be selected for the figure.")
+    unknown_cohorts = sorted(set(selected_cohorts) - set(COHORTS))
+    if unknown_cohorts:
+        raise ValueError(f"Unknown selected cohorts: {unknown_cohorts}")
+    missing_cohorts = sorted(set(selected_cohorts) - set(df["cohort"].astype(str)))
+    if missing_cohorts:
+        raise ValueError(f"Selected cohorts are absent from ΔLVR data: {missing_cohorts}")
+
+    schedules = [schedule for schedule in SCHEDULES if schedule in set(df["fee_schedule"].astype(str))]
+    if not schedules:
+        raise ValueError("No known fee schedules are present in ΔLVR data.")
+
     font = dict(style["font"])
     line_cfg = dict(style["line"])
     margins = dict(style["margins"])
@@ -238,15 +259,15 @@ def build_figure(df: pd.DataFrame, style: Mapping[str, Any]) -> go.Figure:
 
     fig = make_subplots(
         rows=1,
-        cols=len(COHORTS),
-        subplot_titles=[COHORTS[key] for key in COHORTS],
+        cols=len(selected_cohorts),
+        subplot_titles=[selected_cohorts[key] for key in selected_cohorts],
         shared_yaxes=False,
         horizontal_spacing=float(panel_cfg.get("horizontal_spacing", 0.08)),
     )
 
-    for col_idx, cohort in enumerate(COHORTS, start=1):
+    for col_idx, cohort in enumerate(selected_cohorts, start=1):
         cohort_df = df[df["cohort"] == cohort]
-        for schedule in SCHEDULES:
+        for schedule in schedules:
             cfg = _schedule_config(schedule, style)
             plot_df = cohort_df[cohort_df["fee_schedule"] == schedule].sort_values("block_time")
             fig.add_trace(
@@ -267,7 +288,7 @@ def build_figure(df: pd.DataFrame, style: Mapping[str, Any]) -> go.Figure:
                         size=float(line_cfg.get("marker_size", 10)),
                     ),
                     hovertemplate=(
-                        f"{COHORTS[cohort]}<br>"
+                        f"{selected_cohorts[cohort]}<br>"
                         f"{cfg['label']}<br>"
                         "B=%{x}<br>median ΔLVR=%{customdata:.4g}<extra></extra>"
                     ),
@@ -342,6 +363,8 @@ def write_manifest(
     source_root: Path,
     output_paths: Mapping[str, str],
     manifest_path: Path,
+    cohorts: Mapping[str, str],
+    schedules: list[str],
 ) -> None:
     def _manifest_path(path: Path | str) -> str:
         candidate = Path(path).resolve()
@@ -355,9 +378,12 @@ def write_manifest(
         "data": _manifest_path(data_path),
         "style_config": _manifest_path(style_path),
         "source_root": str(source_root),
+        "cohorts": list(cohorts),
+        "schedules": schedules,
         "source_summaries": {
             schedule: str(source_root / cfg["source_csv"])
-            for schedule, cfg in SCHEDULES.items()
+            for schedule in schedules
+            for cfg in [SCHEDULES[schedule]]
         },
         "outputs": {key: _manifest_path(value) for key, value in output_paths.items()},
         "source_note": (
@@ -382,6 +408,13 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Rebuild the companion CSV from exact /mnt/external/scenarios dLVR_summary.csv files before plotting.",
     )
+    parser.add_argument(
+        "--cohorts",
+        nargs="+",
+        choices=tuple(COHORTS),
+        default=None,
+        help="Subset of cohorts to plot, in left-to-right panel order (default: all).",
+    )
     return parser.parse_args()
 
 
@@ -400,7 +433,9 @@ def main() -> None:
     else:
         df = load_delta_lvr_data(data_path)
 
-    fig = build_figure(df, style)
+    selected_cohorts = COHORTS if args.cohorts is None else {name: COHORTS[name] for name in args.cohorts}
+    plotted_schedules = [schedule for schedule in SCHEDULES if schedule in set(df["fee_schedule"].astype(str))]
+    fig = build_figure(df, style, cohorts=selected_cohorts)
     output_paths = write_outputs(fig, output_path, scale=float(style.get("scale", 1)))
     write_manifest(
         data_path=data_path,
@@ -408,6 +443,8 @@ def main() -> None:
         source_root=source_root,
         output_paths=output_paths,
         manifest_path=manifest_path,
+        cohorts=selected_cohorts,
+        schedules=plotted_schedules,
     )
 
     print("wrote " + output_paths["png"])

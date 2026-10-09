@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from scripts.analysis import plot_model2_delta_lvr_combined as delta_lvr
 from scripts.analysis import plot_model2_lvr_ratio_combined as lvr_ratio
 from scripts.analysis.paper_figure_style import load_figure_style
 from scripts.analysis.regenerate_paper_figures import _acf_no_correlation_band
@@ -86,6 +87,57 @@ def test_blocksize_ratio_uses_per_figure_schedule_color_override(tmp_path: Path)
     assert fig.data[0].showlegend is False
     assert fig.layout.width == 700
     assert fig.layout.height == 400
+
+
+def test_blocksize_figures_can_exclude_the_jiter_panel() -> None:
+    selected_cohorts = {"active": "Active LPs", "passive": "Passive LPs"}
+    schedules = ("static", "toxicity", "volatility_cex", "volatility_dex")
+    style = {
+        "template": "plotly_white",
+        "width": 700,
+        "height": 400,
+        "font": {
+            "family": "Arial, sans-serif",
+            "base_size": 12,
+            "axis_title_size": 13,
+            "tick_size": 11,
+            "legend_size": 10,
+            "subplot_title_size": 14,
+        },
+        "line": {"width": 2, "marker_size": 4},
+        "margins": {"l": 20, "r": 20, "t": 20, "b": 20},
+        "legend": {"show": True},
+        "panel": {"horizontal_spacing": 0.08},
+    }
+    ratio_rows = []
+    delta_rows = []
+    for cohort in selected_cohorts:
+        for schedule in schedules:
+            ratio_rows.append(
+                {
+                    "block_time": 2,
+                    "fee_schedule": schedule,
+                    "cohort": cohort,
+                    "median_R": 1.0,
+                }
+            )
+            delta_rows.append(
+                {
+                    "block_time": 2,
+                    "fee_schedule": schedule,
+                    "cohort": cohort,
+                    "median_delta_lvr": 0.001,
+                    "median_delta_lvr_x1e3": 1.0,
+                }
+            )
+
+    ratio_figure = lvr_ratio.build_figure(pd.DataFrame(ratio_rows), style, cohorts=selected_cohorts)
+    delta_figure = delta_lvr.build_figure(pd.DataFrame(delta_rows), style, cohorts=selected_cohorts)
+
+    for figure in (ratio_figure, delta_figure):
+        assert len(figure.data) == len(selected_cohorts) * len(schedules)
+        assert [annotation.text for annotation in figure.layout.annotations] == list(selected_cohorts.values())
+        assert all("Jiter" not in str(trace.name) for trace in figure.data)
 
 
 def test_acf_no_correlation_band_is_analytic_large_sample_formula() -> None:

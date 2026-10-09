@@ -9,7 +9,7 @@ This page documents the *implemented* agent logic in `scripts/run.py`.
 It is intentionally “code-first”: when in doubt, trust the implementation over any paper/spec.
 
 The most important “global semantics” to understand before reading any individual agent:
-- **Discrete blocks with micro-steps**: one simulation step `t` is one “block”. Inside each block there are `block_time = B` *micro-steps* where only the CEX price diffuses and trader intents arrive.
+- **Discrete blocks with micro-steps**: one simulation step `t` is one “block”. Inside each block there are `block_time = B` *micro-steps* where trader intents arrive while the DEX state is frozen. The CEX diffuses each micro-step; a smart-router intent that is routed directly to the CEX also applies immediate CEX impact before that micro-step's diffusion.
   - In the intended interpretation, **one micro-step is one second**, so one block lasts `B` seconds.
 - **Validated snapshots for intent formation** (block start): `agent_S_ref`, `agent_tick_ref`, `cex_ref_for_agents` are copied from the **end of the previous block** and held fixed as the “validated state” for many decisions (slippage baselines, LP recenter/out-of-range counting, arb target price).
 - **Mempool execution at the block boundary**: intents are collected during micro-steps, but the DEX (pool) state does not change until the mempool is replayed at the end of the block.
@@ -25,8 +25,8 @@ The most important “global semantics” to understand before reading any indiv
   - `m = ref.m`: CEX mid price in `Y per X`
   - `S = pool.S`: DEX sqrt-price, so $P = S^2$ (i.e., `P = pool.price`) is also `Y per X`
 - Fees:
-  - `f = pool.f`: taker fee
-  - `r = pool.r = 1 - f`: fee multiplier used in quotes/swaps (fee-on-input)
+  - In the symmetric fee modes, `f = pool.f` is the taker fee and `r = pool.r = 1 - f` is the fee-on-input multiplier used in quotes/swaps.
+  - In `linear_asymmetric` mode, the committed input fees are direction-specific: `f_{X_to_Y}` and `f_{Y_to_X}`, with `r_side = 1 - f_side`. Quotes, swaps, arbitrage, and JIT sizing use the fee for their input direction. `pool.f` is retained as the midpoint of the two directional fees for legacy diagnostics; it is not the fee applied to a directional swap. See [Fee schedules](fee_schedules.md#6-linear_asymmetric) for the block-open controller formula and diagnostics.
 - Time:
   - `t`: block/step index, `t = 0, 1, …, T-1`
   - `k`: micro-step index inside a block, `k = 0, 1, …, B-1`
@@ -48,6 +48,7 @@ At a high level, each block `t` follows this structure:
 
 2) **Apply the dynamic fee update**:
    - Volatility/toxicity schedules compute and apply the block fee at the *start* of the block from pre-block information.
+   - The `linear_asymmetric` schedule computes and commits the two directional fees at block open from the signed pre-block DEX/CEX gap.
    - LVR-feedback schedules, if enabled, commit the previously staged `fee_next` at the start of the next block because their signal uses realized in-block outcomes.
 
 3) **Update bookkeeping benchmark** (LVR rebalancer) at block start:
@@ -64,8 +65,9 @@ At a high level, each block `t` follows this structure:
      - Sample noise-trader arrivals per micro-step:
        - if `noise_trades_per_second` is set: `n_noise ~ Poisson(noise_trades_per_second)`
        - else (legacy): `n_noise ~ Poisson(noise_trades_per_block / B)`
+     - Smart-router intents that fail the DEX competitiveness test execute immediately on the CEX, applying impact before diffusion.
      - Diffuse the CEX price: `ref.diffuse_only()`, then `_broadcast_price_move(ref.m)`.
-   - During this loop, **DEX price does not move**; only CEX moves.
+   - During this loop, **DEX price does not move**. The CEX can move through both immediate smart-router CEX fills and diffusion.
 
 6) **Append block arb intent** (executes first later):
    - `mempool_orders.append({"type": "arb", "arb_ref_m": cex_ref_for_agents})`
@@ -106,8 +108,9 @@ The mempool is a Python list of dictionaries `mempool_orders`. These are the ord
   - `{"type": "lp_mint", "lp_id": lp.id, "lower": tick, "upper": tick, "eta": eta}`
 - **LP burn**:
   - `{"type": "lp_burn", "lp_id": lp.id, "lower": tick, "upper": tick, "L": pos.L}`
-- **LP recenter** (burn+mint in one atomic mempool action):
+- **LP recenter** (one non-interleaved burn-then-mint mempool action):
   - `{"type": "lp_recenter", "lp_id": lp.id, "old_lower": tick, "old_upper": tick, "old_L": pos.L, "new_lower": tick, "new_upper": tick, "eta": eta}`
+  - The burn is committed before the replacement mint is attempted. This is not a transactional all-or-nothing operation: if the replacement mint fails, the old position remains burned.
 - **JIT wrappers** (injected at execution time, not part of original intake):
   - `{"type": "jit_mint", "target_id": some_id}`
   - `{"type": "jit_burn", "target_id": some_id}`
@@ -120,7 +123,7 @@ The mempool is a Python list of dictionaries `mempool_orders`. These are the ord
   - The arb target uses the **validated** CEX snapshot `arb_ref_m = cex_ref_for_agents` (end of previous block), not the intra-block diffused `ref.m`.
   - The arb intent is inserted once per block and executed **first** in the mempool replay.
 - **No-arb band** (as implemented):
-  Let taker fee `f_t = pool.f`, `r_t = 1 - f_t`, and `flash_loan_mult = 1 + flash_loan_fee`.
+  Let `f_t` be the currently committed input fee for the prospective arb direction, `r_t = 1 - f_t`, and `flash_loan_mult = 1 + flash_loan_fee`. In symmetric fee modes `f_t = pool.f`; in `linear_asymmetric` mode the code chooses `f_{Y_to_X}` for an upward arb and `f_{X_to_Y}` for a downward arb before constructing the band and executing the DEX leg.
   The arb band is constructed from the snapshot `m_ref = cex_ref_for_agents` as:
 
   $$
@@ -132,7 +135,7 @@ The mempool is a Python list of dictionaries `mempool_orders`. These are the ord
 - **Profitability filter (pre-trade)**:
   - The arb **previews** the full path on a cloned pool and computes an *expected* net profit that includes flash funding.
   - The arb is skipped if the preview direction is `None` or if `expected_profit <= 0`.
-  - Preview uses the same fee-on-input model (`pool.r`) and tick-crossing logic as the live arb, but does **not** allocate fees to LP positions (it is a dry-run).
+  - Preview uses the same direction-specific fee-on-input multiplier `r_t` and tick-crossing logic as the live arb, but does **not** allocate fees to LP positions (it is a dry-run).
 - **Profit computation (as coded)**:
   - Let `prev_in` be the pre-fee DEX input required to hit the band edge in the preview.
   - For `"up"` (DEX cheap, input is `dy`):
@@ -203,12 +206,12 @@ Both trader types share the same size distribution and micro-step arrival proces
   - At mempool replay, the engine re-quotes the live pool and **skips** if `final_quote <= min_output` (note the inclusive `<=`).
   - `min_output` is computed at submission from a *baseline* that uses:
     - the **validated DEX snapshot price** `agent_S_ref^2` (i.e., $S_{\text{ref}}^2$), and
-    - the **current pool fee** via `pool.r`.
-    - Baseline for `X_to_Y`: `dx * pool.r * (agent_S_ref^2)`.
-    - Baseline for `Y_to_X`: `(dy * pool.r) / (agent_S_ref^2)`.
+    - the **currently committed input-side fee** via `r_side = 1 - f_side` (`pool.r` in symmetric fee modes).
+    - Baseline for `X_to_Y`: `dx * r_{X_to_Y} * (agent_S_ref^2)`.
+    - Baseline for `Y_to_X`: `(dy * r_{Y_to_X}) / (agent_S_ref^2)`.
     - `min_output = baseline * (1 - slippage_tolerance)`.
 - **DEX execution details**:
-  - Swaps execute via `pool.swap_x_to_y(dx)` or `pool.swap_y_to_x(dy)` with fee allocation callback `allocate_fees`.
+  - Swaps execute through direction-aware wrappers around `pool.swap_x_to_y(dx)` or `pool.swap_y_to_x(dy)` with fee allocation callback `allocate_fees`; in `linear_asymmetric` mode the wrapper temporarily applies the appropriate input-side fee.
   - After each swap, `_flush_pending_rebalance()` updates the LVR benchmark for LPs whose positions were touched.
   - If the swap ends up being a numerical/no-liquidity no-op (`used_amount <= EPS_LIQ`), the pool tick/S is rolled back to the pre-swap state.
 - **PnL settlement**:
@@ -219,7 +222,7 @@ Both trader types share the same size distribution and micro-step arrival proces
 
 ## Noise Trader
 - Implemented via `maybe_enqueue_noise_trader_intent(...)` and the `'agent': 'noise'` branches in `execute_mempool_orders`.
-- Same size process and arrival process as smart router, but **no best-execution check**: it always enqueues a DEX swap intent (subject to the same execution-time slippage gate based on the validated DEX snapshot baseline described above).
+- Same size process and arrival process as smart router, but **no best-execution check**: it always enqueues a DEX swap intent (subject to the same direction-specific execution-time slippage gate based on the validated DEX snapshot baseline described above).
 - Trades execute in shuffled mempool order (arb remains first), and DEX flow PnL is settled at end-of-step `ref.m`.
 
 ---
@@ -263,7 +266,7 @@ Both trader types share the same size distribution and micro-step arrival proces
     - Draw `n_burn_intents` from the preferred real-time intensity when `passive_burns_per_second` is set; otherwise fall back to the legacy per-block target `Poisson(passive_burns_per_block)`.
     - Enqueue each sampled position as an `lp_burn` intent.
 - **Recenter rule (implemented)**:
-  - Each position tracks consecutive out-of-range blocks (`out_steps`), based on the **validated** tick snapshot `agent_tick_ref`.
+  - On each LP review when the LP is due, each position records a consecutive out-of-range **review observation** (`out_steps`) based on the **validated** tick snapshot `agent_tick_ref`. It is not updated on blocks in which the LP is not due, so it does not count consecutive calendar blocks; a position can re-enter range between reviews without resetting this counter.
   - If `out_steps >= k_out_threshold` (per-LP random integer in `[k_out_min, k_out_max]`), the LP enqueues:
     1) burn of the old position, then
     2) mint of a new range centered around `agent_S_ref` using the **current** `w_ticks` (same width signal as new narrow mints).
@@ -390,7 +393,7 @@ All quantities below are evaluated at `jit_mint` execution time:
 The one-tick position only earns fees on the part of the swap that is processed while the price remains inside that tick.
 
 The code computes `k_cap`, the *pre-fee input per unit total liquidity* that can be processed inside this tick before hitting the boundary:
-- Let `f = pool.f` and `r = pool.r = 1 - f`. If `f <= 0` or `r <= 0`, Jiter skips.
+- Let `f = f_side` be the currently committed fee for the target swap direction and `r = 1 - f`. In symmetric fee modes this is `pool.f` and `pool.r`; in `linear_asymmetric` mode it is the target side's directional fee. If `f <= 0` or `r <= 0`, Jiter skips.
 - Here `sa_band` / `sb_band` are the sqrt-price boundaries of the chosen tick band (from `pool.s_lower(...)` / `pool.s_upper(...)` after the boundary-aware tick shift).
 - If `side == "Y_to_X"` (price increases):
   - `k_cap = (sb_band - S_now) / r`
@@ -443,7 +446,7 @@ Let:
 - `E` be the existing band liquidity (`L_existing_band`),
 - `L` be the added JIT liquidity,
 - `a` be the swap pre-fee input (`amount_in`),
-- `f` be the taker fee (`pool.f`),
+- `f` be the taker fee for the target swap's input direction,
 - `v` be the token-to-token1 conversion factor (`v_fee`),
 - `k` be the tick capacity per unit liquidity (`k_cap`), and
 - `c` be the financing cost per unit liquidity (`c_flash`).
