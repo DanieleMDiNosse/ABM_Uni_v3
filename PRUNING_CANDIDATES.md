@@ -2,7 +2,7 @@
 
 **Repository:** `ABM_Uni_v3`  
 **Purpose:** identify material that appears outside the reproducible production path for the paper manuscript.  
-**Status:** audit only. No files have been removed and no commit has been made.
+**Status:** requested cleanup applied in the working tree and verified. See the cleanup record at the end of this document.
 
 ## Scope and safety rule
 
@@ -98,6 +98,15 @@ In particular, do not delete all simulator code, configs, or result snapshots me
 ## E. Untracked and modified working-tree material: preserve pending owner review
 
 At audit time, tracked local modifications included `.gitignore`, `docs/agents_spec.md`, paper LaTeX/build outputs, two paper plotting scripts, and a test. `TODO.md`, many `abm_results/scenarios/lvr_summary_only_test/...` run directories, and slide/document files were untracked. These are not approved removal candidates. Inspect and preserve, commit, or separately archive them before cleanup; do not rely on `git clean` or broad recursive deletion.
+
+## Cleanup execution record
+
+- Before deleting anything, committed the pre-existing tracked working-tree edits and this pruning manifest as checkpoint commit `55b7c10653e55b5b3f07f9ca7eee497bf1c7f673` (`chore: checkpoint paper work before repository pruning`). This intentionally included the user's pre-existing tracked edits as authorized; unrelated untracked work was not included.
+- Removed the tracked candidates from sections A, B, and C, except `tmp/manifest.json` (not listed for removal) and all slide material. Total removed: 81 tracked files.
+- No files under `slides/` were selected or removed. `paper/images/model2_blocksize_ratio_combined.pdf` and `paper/images/model2_delta_lvr_blocksize_combined.pdf` and other TeX-referenced figures were retained.
+- Validated a clean copy of the staged post-removal tree with `latexmk -cd -pdf paper/ABM_paper.tex`; exit code 0, 37-page PDF generated. LaTeX emitted pre-existing layout warnings (overfull/underfull boxes), but no missing-figure errors.
+- Ran `tests/test_paper_figure_style_config.py` and `tests/test_run_paper_figures.py`: 10 passed. `conda run` emitted an environment activation diagnostic even though pytest completed successfully; these tests also ran against the pre-cleanup code, which was unchanged by the deletions.
+- Untracked `TODO.md`, experimental `abm_results` runs, and untracked slide/document items were left untouched.
 
 ## Verification performed
 
