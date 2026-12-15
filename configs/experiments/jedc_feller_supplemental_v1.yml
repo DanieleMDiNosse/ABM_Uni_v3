@@ -1,0 +1,15 @@
+# Feller-satisfying supplemental campaign for Manuscript Sections 4.2 and 4.4.
+# Uses the exact same Feller Heston parameterization (2*kappa*theta/sigma_v^2 = 1.10,
+# rho = 0, mu = 0, QE-M/128, indexed_v1) and evaluation seeds (22001..22010) as
+# jedc_revision_feller_v2_32w.yml.
+schema_version: 1
+contract: feller_supplemental_v1
+scope: long_13000_3000_supp_32w
+source_scenario: configs/scenarios/jedc_revision_feller_v1.yml
+models_sec42: [Model0, Model1, Model2]
+policies: [static_1bps, toxicity, volatility_dex, volatility_cex]
+block_times_sec44: [2, 4, 5, 6, 8, 12, 16]
+evaluation_seeds: [22001, 22002, 22003, 22004, 22005, 22006, 22007, 22008, 22009, 22010]
+blocks: 13000
+start_block: 3000
+workers: 32

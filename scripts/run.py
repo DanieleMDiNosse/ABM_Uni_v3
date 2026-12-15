@@ -25,6 +25,8 @@ from dataclasses import dataclass
 import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
+from core.jit import AtomicJITCheckpoint, choose_jit_liquidity
+from core.noise_demand import noise_arrival_rate
 
 PLOTLY_STATIC_WARNING_EMITTED = False
 _DEFAULT_GRID_STYLE = dict(showgrid=True, gridcolor="#e1e1e1", gridwidth=1)
@@ -1981,6 +1983,8 @@ class _NullList(list):
 
 
 SUPPORTED_RECORD_KEYS: Set[str] = {
+    "rng_protocol",  # metadata is retained regardless of requested numerical series
+    "accounting",  # opt-in durable ledger metadata, independent of series selection
     "CEX_price",
     "DEX_price",
     "arb_no_op_in_band",
@@ -2018,6 +2022,7 @@ SUPPORTED_RECORD_KEYS: Set[str] = {
     "lp_pnl_passive_final",
     "lp_pnl_total",
     "noise_trader_pnl_cum",
+    "noise_arrival_rate_series",
     "noise_trader_pnl_cum_final",
     "smart_router_cex_exec_count",
     "smart_router_dex_exec_count",
@@ -2097,6 +2102,7 @@ def simulate(
     # block naturally scale with `block_time` (seconds per block).
     smart_trades_per_second: Optional[float] = None,
     noise_trades_per_second: Optional[float] = None,
+
     narrow_mints_per_second: Optional[float] = None,
     passive_mints_per_second: Optional[float] = None,
     passive_burns_per_second: Optional[float] = None,
@@ -2129,9 +2135,14 @@ def simulate(
     cex_heston_sigma_v: Optional[float] = None,
     cex_heston_rho: Optional[float] = None,
     cex_heston_v0: Optional[float] = None,
+    cex_heston_scheme: str = "euler_legacy",
+    cex_heston_substeps: int = 1,  # numerical substeps per physical second; no extra agent actions
     # List of theta values for time-varying heston_theta. Each segment lasts T/N blocks.
     # The order is shuffled per seed for schedule-order diversity across runs.
     cex_heston_theta_schedule: Optional[List] = None,
+    rng_protocol: str = "legacy",  # opt-in indexed_v1; preserve historical defaults
+    rng_trace: bool = False,
+    accounting_trace: bool = False,  # opt-in passive accounting ledger; no economic changes
     
     # === Output and visualization ===
     visualize: bool = True,
@@ -2148,9 +2159,25 @@ def simulate(
     live_every: int = 25,
     stop_event: Optional[Any] = None,
     log_flush_every: int = 200,
+    noise_fee_kappa: float = 0.0,  # inverse bps; rate anchored at 1 bps; appended for positional compatibility
+    external_impact_scale: float = 1.0,  # dimensionless multiplier of legacy ReferenceMarket kappa, all CEX flows
 ) -> Dict[str, Any]:
 
+    if (type(external_impact_scale) not in (int, float)
+            or not math.isfinite(external_impact_scale) or external_impact_scale < 0):
+        raise ValueError('external_impact_scale must be a finite nonnegative number (not Boolean)')
     valid_fee_modes = {"static", "volatility_cex", "volatility_dex", "toxicity", "lvr_fee_ewma", "linear_asymmetric"}
+    noise_arrival_rate(0.0, 0.0001, noise_fee_kappa)  # Validate before creating outputs or consuming RNG.
+    if noise_fee_kappa > 0 and fee_mode == "linear_asymmetric":
+        raise ValueError("Fee-sensitive noise requires a symmetric fee; directional semantics are not specified")
+    from core.randomness import IndexedRandomness, validate_rng_protocol
+    validate_rng_protocol(rng_protocol, rng_trace)
+    if type(accounting_trace) is not bool:
+        raise ValueError('accounting_trace must be Boolean')
+    from core.accounting import AccountingLedger
+    accounting = AccountingLedger(seed=seed, block_time=block_time) if accounting_trace else None
+    from core.heston import validate_heston_discretization
+    validate_heston_discretization(cex_heston_scheme, cex_heston_substeps)
     if fee_mode not in valid_fee_modes:
         raise ValueError(f"Invalid fee_mode '{fee_mode}'. Expected one of {sorted(valid_fee_modes)}.")
     fee_use_ewma = _normalize_optional_bool(fee_use_ewma, name="fee_use_ewma")
@@ -2256,8 +2283,10 @@ def simulate(
             f"Consider light_mode=True to skip verbose logging and save ~{_est_log_mb:.0f} MB."
         )
 
-    np.random.seed(seed) # for numpy
-    random.seed(seed) # for built-in python random functions
+    indexed = IndexedRandomness(seed, trace=rng_trace) if rng_protocol == 'indexed_v1' else None
+    if indexed is None:
+        np.random.seed(seed) # for numpy
+        random.seed(seed) # for built-in python random functions
 
     passive_share = max(0.0, min(1.0, passive_lp_share))
     
@@ -2469,7 +2498,11 @@ def simulate(
                 if v < 0:
                     raise ValueError(f"Theta values in schedule must be non-negative, got {v}")
             # Shuffle theta values so each seed explores a different schedule ordering.
-            random.shuffle(theta_vals)
+            if indexed is None:
+                random.shuffle(theta_vals)
+            else:
+                theta_vals = [theta_vals[i] for i in indexed.ordered(
+                    list(range(len(theta_vals))), 'theta_schedule', (), identity=lambda i: (i,))]
             # Assign equal-duration segments: each segment lasts T // N blocks.
             n_regimes = len(theta_vals)
             segment_len = T // n_regimes
@@ -2522,13 +2555,18 @@ def simulate(
         m=m0,
         mu=cex_mu,
         sigma=sigma_for_ref,
-        kappa=1e-3,
+        # One coefficient shared by arb, smart-CEX routing, LP conversions and JIT settlement.
+        # Keep the existing additive kappa*sign(delta)*abs(delta)**xi law unchanged.
+        kappa=1e-3 * external_impact_scale,
         sigma_mode=sigma_mode_for_ref,
         heston_kappa=cex_heston_kappa,
         heston_theta=cex_heston_theta,
         heston_sigma_v=cex_heston_sigma_v,
         heston_rho=cex_heston_rho,
         heston_v0=cex_heston_v0,
+        heston_scheme=cex_heston_scheme,
+        heston_substeps=cex_heston_substeps,
+        random_source=indexed,
     )
 
     LPs: List[LPAgent] = []
@@ -2537,7 +2575,10 @@ def simulate(
     target_active = int(round((1.0 - passive_share) * total_lps))
     target_active = max(0, min(total_lps, target_active))
     indices = list(range(total_lps))
-    random.shuffle(indices)
+    if indexed is None:
+        random.shuffle(indices)
+    else:
+        indices = indexed.ordered(indices, 'initial_lp_role', (), identity=lambda i: (i,))
     active_indices = set(indices[:target_active])
 
     for i in range(N_LP):
@@ -2562,10 +2603,12 @@ def simulate(
         else:
             # Legacy per-block geometric review clock.
             lp.review_rate = 1.0 / max(1, int(tau_int))
-        lp.next_review = int(np.random.geometric(lp.review_rate))
+        lp.next_review = int(np.random.geometric(lp.review_rate) if indexed is None else
+                             indexed.draw('initial_review', (lp.id,), 'geometric', lp.review_rate))
         lp.cooldown = 0
         lp.can_act = False
-        lp.k_out_threshold = random.randint(k_out_min, k_out_max)
+        lp.k_out_threshold = (random.randint(k_out_min, k_out_max) if indexed is None else
+                              int(indexed.draw('initial_kout', (lp.id,), 'integers', k_out_min, k_out_max+1)))
 
     bootstrap_initial_binomial_hill_sharded(
         pool, ref, LPs,
@@ -2578,6 +2621,7 @@ def simulate(
         tau_seconds=tau_seconds_f,
         plot=False,
         seed_is_passive=True,
+        random_source=indexed,
     )
 
     # -------------------------------------------------------------------------
@@ -2614,7 +2658,8 @@ def simulate(
     # ensure k_out_threshold exists for every LP (including seeds)
     for lp in LPs:
         if not hasattr(lp, "k_out_threshold"):
-            lp.k_out_threshold = random.randint(k_out_min, k_out_max)
+            lp.k_out_threshold = (random.randint(k_out_min, k_out_max) if indexed is None else
+                                  int(indexed.draw('initial_kout', (lp.id,), 'integers', k_out_min, k_out_max+1)))
 
     if jiter_enabled:
         jiter_agent = LPAgent(
@@ -2851,6 +2896,7 @@ def simulate(
     verbose_log_path: Optional[Path] = None
     verbose_log_path_str = ""
     verbose_log = None
+    jit_bundle_logs: Optional[List[str]] = None
 
     if light_mode or requested_record_keys is not None:
         def buffer_log(msg: str) -> None:
@@ -2878,6 +2924,9 @@ def simulate(
 
         def buffer_log(msg: str) -> None:
             """Accumulate log lines before flushing to disk."""
+            if jit_bundle_logs is not None:
+                jit_bundle_logs.append(msg)
+                return
             log_buffer.append(msg)
             if len(log_buffer) >= LOG_BUFFER_LIMIT:
                 verbose_log.write("".join(log_buffer))
@@ -3146,6 +3195,9 @@ def simulate(
     fee_x_to_y_current = float(f0)
     fee_y_to_x_current = float(f0)
     fee_series: List[float] = []
+    noise_arrival_rate_series: List[float] = []
+    if requested_record_keys is not None and not _record_requested("noise_arrival_rate_series"):
+        noise_arrival_rate_series = _NullList()
     if requested_record_keys is not None and not _record_requested("fee_series"):
         fee_series = _NullList()
 
@@ -3293,6 +3345,8 @@ def simulate(
     _rebalance_all(ref.m, pool.S)
 
     # ------------------ Helpers ------------------
+    if accounting is not None:
+        accounting.snapshot(-1, LPs, pool.S, ref.m)
     # Batched rebalancing: collect touched LP IDs during swap, flush after swap completes
     _pending_rebalance_ids: Set[int] = set()
 
@@ -3312,7 +3366,12 @@ def simulate(
         we still need to track touched positions for rebalancing to keep hedged PnL / LVR
         bookkeeping correct.
         """
+        if accounting is not None:
+            accounting.fee(token, fee_amt, ref.m)
         bucket = positions_by_tick.get(tick_snapshot)
+        if accounting is not None:
+            accounting.segment(token, fee_amt, L_snapshot,
+                               sum(pos.L for pos in (bucket or []) if pos.L > 0.))
         if not bucket:
             return
         
@@ -3355,6 +3414,8 @@ def simulate(
                 lp = lp_lookup.get(owner_id)
                 if lp is not None:
                     lp.fees0_earned = lp.fees0_earned + fee
+                    if accounting is not None:
+                        accounting.credit(lp, token, fee, ref.m)
                 # Note: LP is already marked for rebalancing at the start of allocate_fees
         else:
             for pos in bucket:
@@ -3374,6 +3435,8 @@ def simulate(
                 lp = lp_lookup.get(owner_id)
                 if lp is not None:
                     lp.fees1_earned = lp.fees1_earned + fee
+                    if accounting is not None:
+                        accounting.credit(lp, token, fee, ref.m)
                 # Note: LP is already marked for rebalancing at the start of allocate_fees
 
     def burn_any(lp: LPAgent, idx: int, *, m_ref: float) -> None:
@@ -3398,6 +3461,8 @@ def simulate(
         burn_steps.append(t)
         burn_sizes.append(pos.L)
         burn_is_passive.append(bool(lp.is_passive))
+        if accounting is not None:
+            accounting.action(lp, 'burn')
         burn_is_jiter.append(False)
 
         buffer_log(
@@ -3405,7 +3470,8 @@ def simulate(
             f"L_active={pool.L_active:.4f} | tick={pool.tick} (impact applied)\n"
         )
 
-        cooldown_blocks = int(np.random.randint(3, 9))  # 3–8 blocks worth of "hands off" (legacy semantics)
+        cooldown_blocks = int(np.random.randint(3, 9) if indexed is None else
+                              indexed.draw('conditional_cooldown', execution_key, 'integers', 3, 9))
         if tau_seconds_f is not None:
             # In per-second review-clock mode, treat cooldown in seconds so the implied
             # "hands off" duration scales with block_time.
@@ -3427,13 +3493,14 @@ def simulate(
     # -------------------------------------------------------------------------
     # Cash-budgeted LP mint helper (LP wallet in token1 only)
     # -------------------------------------------------------------------------
-    def _draw_wallet_utilization_factor() -> float:
+    def _draw_wallet_utilization_factor(event_key=()) -> float:
         """
         Draw η in (0, 1] controlling wallet utilization for a mint attempt.
 
         Paper spec: Z ~ LogNormal(mint_mu, mint_sigma), η = min(1, Z).
         """
-        z = float(np.random.lognormal(mint_mu, mint_sigma))
+        z = float(np.random.lognormal(mint_mu, mint_sigma) if indexed is None else
+                  indexed.draw('conditional_wallet_utilization', event_key, 'lognormal', mint_mu, mint_sigma))
         if not math.isfinite(z) or z <= 0.0:
             return 0.0
         return min(1.0, z)
@@ -3572,6 +3639,8 @@ def simulate(
 
         mint_steps.append(t)
         mint_sizes.append(L_new)
+        if accounting is not None:
+            accounting.action(lp, 'mint')
         mint_widths.append(upper - lower)
         mint_is_passive.append(bool(lp.is_passive))
         mint_is_jiter.append(bool(is_jiter))
@@ -3625,7 +3694,7 @@ def simulate(
                 if dy > 0 and L_first == 0.0:
                     L_first = L_before
                 # Per-span fee allocation (token Y)
-                if fee_cb and f > 0.0 and L_before > 0.0:
+                if fee_cb and L_before > 0.0:
                     fee_cb("y", f, _tick_before, L_before)
                 total_in += dy
                 total_out += dx
@@ -3636,6 +3705,8 @@ def simulate(
                 if pool.L_active <= EPS_LIQ:
                     break
             _assert_active_liquidity_state_fast("swap_exact_to_target:up_end")
+            if accounting is not None:
+                accounting.swap('y', total_in, ref.m, pool.f)
             return total_in, total_out, L_first
 
         else:  # "down"
@@ -3647,7 +3718,7 @@ def simulate(
                 if dx > 0 and L_first == 0.0:
                     L_first = L_before
                 # Per-span fee allocation (token X)
-                if fee_cb and f > 0.0 and L_before > 0.0:
+                if fee_cb and L_before > 0.0:
                     fee_cb("x", f, _tick_before, L_before)
                 total_in += dx
                 total_out += dy
@@ -3658,6 +3729,8 @@ def simulate(
                 if pool.L_active <= EPS_LIQ:
                     break
             _assert_active_liquidity_state_fast("swap_exact_to_target:down_end")
+            if accounting is not None:
+                accounting.swap('x', total_in, ref.m, pool.f)
             return total_in, total_out, L_first
 
 
@@ -3855,10 +3928,16 @@ def simulate(
         return _call_with_pool_fee("Y_to_X", lambda: V3Pool.quote_y_to_x(pool, dy))
 
     def _swap_x_to_y_directional(dx: float) -> Tuple[float, float, float]:
-        return _call_with_pool_fee("X_to_Y", lambda: V3Pool.swap_x_to_y(pool, dx, fee_cb=allocate_fees))
+        result = _call_with_pool_fee("X_to_Y", lambda: V3Pool.swap_x_to_y(pool, dx, fee_cb=allocate_fees))
+        if accounting is not None:
+            accounting.swap('x', result[0], ref.m, _fee_for_swap_side('X_to_Y'))
+        return result
 
     def _swap_y_to_x_directional(dy: float) -> Tuple[float, float, float]:
-        return _call_with_pool_fee("Y_to_X", lambda: V3Pool.swap_y_to_x(pool, dy, fee_cb=allocate_fees))
+        result = _call_with_pool_fee("Y_to_X", lambda: V3Pool.swap_y_to_x(pool, dy, fee_cb=allocate_fees))
+        if accounting is not None:
+            accounting.swap('y', result[0], ref.m, _fee_for_swap_side('Y_to_X'))
+        return result
 
     def _bounded_fee_step(current_fee: float, target_fee: float) -> float:
         """Move one bounded controller step from ``current_fee`` toward ``target_fee``."""
@@ -3970,9 +4049,12 @@ def simulate(
         pool.recompute_active_L()
         pool.S = S_before
 
-    def _draw_trader_notional() -> float:
+    def _draw_trader_notional(event_key=()) -> float:
         """Sample a token1 notional for trader orders (shared across directions)."""
-        return float(np.exp(np.random.normal(loc=trader_mean, scale=trader_sigma)))
+        if indexed is None:
+            return float(np.exp(np.random.normal(loc=trader_mean, scale=trader_sigma)))
+        return float(np.exp(indexed.draw(event_key[0]+'_notional', event_key[1:], 'normal',
+                                         loc=trader_mean, scale=trader_sigma)))
 
     # ------------------ Main loop ------------------
     # tqdm is convenient for interactive runs but adds overhead and emits output
@@ -4062,6 +4144,10 @@ def simulate(
         else:
             _update_preblock_dynamic_fee()
         r = pool.r
+        # The committed fee is known before intake. The reference rate is not
+        # renormalized when demand changes; no additional random draw is added.
+        noise_lambda_micro_step = noise_arrival_rate(noise_lambda_micro, pool.f, noise_fee_kappa)
+        noise_arrival_rate_series.append(noise_lambda_micro_step)
 
         # --- Update Heston theta if schedule is provided ---
         if cex_heston_theta_schedule and heston_mode:
@@ -4106,7 +4192,8 @@ def simulate(
         # draw K ~ Bin(n, p), center by n p, and scale by tick_spacing to live on the grid
         noise_ticks = 0.0
         if binom_n > 0 and 0.0 < binom_p < 1.0:
-            K = np.random.binomial(binom_n, binom_p)
+            K = (np.random.binomial(binom_n, binom_p) if indexed is None else
+                 indexed.draw('width_noise', (t,), 'binomial', binom_n, binom_p))
             noise_ticks = (K - binom_n * binom_p) * pool.tick_spacing  # non-negative noise per spec
 
         # Map to width in ticks: w = clip(w_min + slope * vol_in_ticks + noise_ticks, w_min, w_max)
@@ -4157,12 +4244,14 @@ def simulate(
 
         # --- Mempool structures ---
         mempool_orders = []
+        execution_key = ()
+        jit_attempt = indexed.draw('jit_attempt', (t,), 'random') if indexed is not None else 0.0
         jit_targets: Dict[int, Dict[str, Any]] = {}
         jit_open_positions: Dict[int, Position] = {}
         jit_swap_executed: Dict[int, bool] = {}
         
         # ----- Non-mutating Uni v3 quotes (spacing-aware, can bridge deserts) -----
-        def maybe_enqueue_smart_router_intent(m_now: float):
+        def maybe_enqueue_smart_router_intent(m_now: float, event_key=()):
             """
             Enqueue a smart-router swap intent when DEX is competitive; otherwise
             route the trade to the CEX and record its impact and PnL.
@@ -4170,9 +4259,10 @@ def simulate(
             nonlocal trader_y_this, sr_acc, _trader_execs, delta_a_cex_this
             nonlocal total_smart_swaps_executed, smart_swaps_x_to_y, smart_swaps_y_to_x
             nonlocal sr_cex_execs_this
-            side = random.choice(["X_to_Y", "Y_to_X"])
+            side = (random.choice(["X_to_Y", "Y_to_X"]) if indexed is None else
+                    ['X_to_Y', 'Y_to_X'][int(indexed.draw('smart_side', event_key[1:], 'integers', 0, 2))])
             if side == "X_to_Y":
-                notional_y = _draw_trader_notional()
+                notional_y = _draw_trader_notional(event_key)
                 if notional_y <= 0.0:
                     return
                 price_snapshot = max(m_now, 1e-18)
@@ -4215,13 +4305,14 @@ def simulate(
                     'type': 'swap',
                     'agent': 'smart',
                     'side': 'X_to_Y',
+                    'rng_key': event_key,
                     'amount': dx,
                     'unit': 'dx',
                     'm_submit': m_now,
                     'min_output': min_output,
                 })
             else:
-                dy = _draw_trader_notional()
+                dy = _draw_trader_notional(event_key)
                 if dy <= 0.0:
                     return
                 initial_quote = _quote_y_to_x_directional(dy)
@@ -4258,17 +4349,19 @@ def simulate(
                     'type': 'swap',
                     'agent': 'smart',
                     'side': 'Y_to_X',
+                    'rng_key': event_key,
                     'amount': dy,
                     'unit': 'dy',
                     'm_submit': m_now,
                     'min_output': min_output,
                 })
 
-        def maybe_enqueue_noise_trader_intent(m_now: float):
+        def maybe_enqueue_noise_trader_intent(m_now: float, event_key=()):
             """Enqueue a noise swap intent (no best-ex check)."""
-            side = random.choice(["X_to_Y", "Y_to_X"])
+            side = (random.choice(["X_to_Y", "Y_to_X"]) if indexed is None else
+                    ['X_to_Y', 'Y_to_X'][int(indexed.draw('noise_side', event_key[1:], 'integers', 0, 2))])
             if side == "X_to_Y":
-                notional_y = _draw_trader_notional()
+                notional_y = _draw_trader_notional(event_key)
                 if notional_y > 0.0:
                     price_snapshot = max(m_now, 1e-18)
                     dx = notional_y / price_snapshot
@@ -4282,13 +4375,14 @@ def simulate(
                             'type': 'swap',
                             'agent': 'noise',
                             'side': 'X_to_Y',
+                            'rng_key': event_key,
                             'amount': dx,
                             'unit': 'dx',
                             'm_submit': m_now,
                             'min_output': min_output,
                         })
             else:
-                dy = _draw_trader_notional()
+                dy = _draw_trader_notional(event_key)
                 if dy > 0.0:
                     initial_quote = _quote_y_to_x_directional(dy)
                     if initial_quote <= 0.0:
@@ -4299,6 +4393,7 @@ def simulate(
                         'type': 'swap',
                         'agent': 'noise',
                         'side': 'Y_to_X',
+                        'rng_key': event_key,
                         'amount': dy,
                         'unit': 'dy',
                         'm_submit': m_now,
@@ -4312,7 +4407,7 @@ def simulate(
                 return
             if N_jit <= 0 or liquidity_perc_jit <= 0.0:
                 return
-            if random.random() >= p_jit:
+            if (random.random() if indexed is None else jit_attempt) >= p_jit:
                 return
             swap_orders = [o for o in mempool_orders if o.get("type") == "swap"]
             if not swap_orders:
@@ -4352,6 +4447,10 @@ def simulate(
             executed_lp_events = 0
 
             def _exec_one(o):
+                if accounting is not None:
+                    accounting.context(t, 'arb' if o.get('type') == 'arb' else o.get('agent'))
+                nonlocal execution_key
+                execution_key = (t, o.get('rng_key', ('arb',)))
                 nonlocal P_pre_exec, trader_y_this, sr_acc, noise_acc
                 nonlocal dex_notional_y_this
                 nonlocal total_noise_swaps_executed, total_noise_swaps_skipped
@@ -4415,7 +4514,7 @@ def simulate(
                     sa, sb = pool.s_lower(lower), pool.s_lower(upper)
 
                     L_existing_band = pool.bidx.active_liquidity_at_tick(lower)
-                    L_existing_band = max(EPS_LIQ, L_existing_band)
+
 
                     def _disable_jit_target(target_id: Any) -> None:
                         """Remove bookkeeping so this swap doesn't count as a JIT success."""
@@ -4426,18 +4525,12 @@ def simulate(
                         jit_targets.pop(tgt_id_int, None)
                         jit_swap_executed.pop(tgt_id_int, None)
 
-                    # --- Closed-form JIT sizing ----------------------------------------------
-                    # Choose L_target (added liquidity) to maximize expected profit:
-                    #   Pi(L) = expected_fee_capture_y(L) - flash_fee_y(L)
-                    # where fee capture is limited to the portion of the swap that stays inside
-                    # this single tick band, and flash fee is proportional to the token1 value
-                    # of minted principal.
+                    # Complete round-trip objective, valued at the same pre-impact
+                    # CEX mid used by the burn: inventory change + fees - financing.
                     fee_rate = _fee_for_swap_side(str(side))
-                    r_t = 1.0 - fee_rate
-                    if fee_rate <= 0.0 or r_t <= 0.0:
+                    if not math.isfinite(L_existing_band) or L_existing_band <= EPS_LIQ:
                         _disable_jit_target(tgt)
                         return
-
                     # Limit Jiter to at most `liquidity_perc_jit` share of the tick after minting.
                     q_max = float(liquidity_perc_jit)
                     share_factor_max = q_max / max(1e-12, (1.0 - q_max))
@@ -4451,99 +4544,27 @@ def simulate(
                         _disable_jit_target(tgt)
                         return
 
-                    # k_cap is the pre-fee input (in swap input units) that can be processed inside
-                    # this tick per unit of total liquidity L_total.
-                    denom = 0.0
-                    denom_floor = 0.0
-                    v_fee = 1.0  # convert input-token fees to token1
-                    if side == "Y_to_X":
-                        denom = sb_band - S_now
-                        denom_floor = boundary_tol
-                        v_fee = 1.0
-                    else:
-                        denom = (1.0 / sa_band) - (1.0 / S_now)
-                        inv_scale = max(1.0, abs(1.0 / sa_band), abs(1.0 / S_now))
-                        denom_floor = EPS_BOUNDARY * inv_scale
-                        v_fee = float(m_exec)
-                    if denom <= denom_floor:
+                    # A near-boundary band can place S just outside its exact
+                    # endpoints by roundoff; reject it rather than change prices.
+                    if not sa <= S_now <= sb:
                         _disable_jit_target(tgt)
                         return
-                    k_cap = denom / r_t
-                    if k_cap <= 0.0:
+                    quote = choose_jit_liquidity(
+                        side=side, amount_in=amount_in, fee_rate=fee_rate,
+                        cex_price=m_exec, flash_rate=jit_flash_loan_fee,
+                        sqrt_price=S_now, lower_sqrt=sa, upper_sqrt=sb,
+                        existing_liquidity=L_existing_band, max_liquidity=L_max)
+                    L_target = quote.liquidity
+                    if L_target <= 0.0 or quote.profit_y <= 0.0:
                         _disable_jit_target(tgt)
                         return
-
-                    # Flash fee is linear in liquidity for a fixed tick band:
-                    # minted_amounts_at_S(L) is linear in L, so principal_value_y(L) = L * principal_value_y(1).
-                    amt0_unit, amt1_unit = minted_amounts_at_S(1.0, sa, sb, S_now)
-                    principal_value_per_L_y = float(amt0_unit) * float(m_exec) + float(amt1_unit)
-                    c_flash = float(jit_flash_loan_fee) * max(0.0, principal_value_per_L_y)
-
-                    # Convenience scalars:
-                    # A = total fee value  if the whole swap stays inside the tick.
-                    # b = fee value captured per unit L when the swap crosses out of the tick.
-                    A_fee_full = amount_in * fee_rate * v_fee
-                    b_fee_per_L_crossing = fee_rate * v_fee * k_cap
-
-                    # Liquidity threshold (added L) needed so the entire swap stays within the tick:
-                    # amount_in <= k_cap * (L_existing + L_target)
-                    L_full = max(0.0, (amount_in / k_cap) - L_existing_band)
-
-                    L_target = 0.0
-                    if c_flash <= 0.0:
-                        # No financing cost: maximize fee capture by minting up to the cap.
-                        L_target = L_max
-                    else:
-                        slope_cross = b_fee_per_L_crossing - c_flash
-                        if slope_cross <= 0.0:
-                            # Even in the best case (swap immediately crosses), fee capture per unit L
-                            # does not cover financing cost per unit L => never profitable.
-                            L_target = 0.0
-                        elif L_max <= L_full:
-                            # Swap still crosses at the cap; profit is linear in L in this regime.
-                            L_target = L_max
-                        else:
-                            # In the full-in-range regime, Pi(L) = A * L/(E+L) - cL has an interior maximizer:
-                            #   L* = sqrt(A*E/c) - E.
-                            # Constrain to L >= L_full and L <= L_max.
-                            L_star = math.sqrt((A_fee_full * L_existing_band) / c_flash) - L_existing_band
-                            if not math.isfinite(L_star):
-                                L_star = 0.0
-                            L_target = min(L_max, max(L_full, max(0.0, L_star)))
-
-                    if L_target <= 0.0:
-                        _disable_jit_target(tgt)
-                        return
-
                     amt0, amt1 = minted_amounts_at_S(L_target, sa, sb, S_now)
-
-                    # Calculate flash-loan cost BEFORE profitability check (valued at mint-time CEX price).
-                    flash_fee_y = 0.0
-                    if jit_flash_loan_fee > 0.0:
-                        borrowed_value_y = float(amt0) * float(m_exec) + float(amt1)
-                        if borrowed_value_y > 0.0:
-                            flash_fee_y = borrowed_value_y * float(jit_flash_loan_fee)
-
-                    # --- Profitability filter (expected fees inside tick) ----------------------
-                    L_total_tick = L_existing_band + L_target
-                    fee_share = float(L_target / max(1e-12, L_total_tick))
-                    in_range_input = min(amount_in, k_cap * L_total_tick)
-                    fee_total_value_y = in_range_input * fee_rate * v_fee
-                    expected_fee_capture_y = fee_share * fee_total_value_y
-                    expected_profit_y = expected_fee_capture_y - flash_fee_y
-                    if expected_profit_y <= 0.0:
-                        _disable_jit_target(tgt)
-                        buffer_log(
-                            f"[t={t:03d}] JIT SKIP (expected_profit<=0) "
-                            f"expected_fee={expected_fee_capture_y:.6g} flash_fee={flash_fee_y:.6g} "
-                            f"share={fee_share:.3f} in_range_in={in_range_input:.6g} "
-                            f"notional_in={amount_in:.6g} side={side}\n"
-                        )
-                        return
-                    # --------------------------------------------------------------------------
+                    flash_fee_y = jit_flash_loan_fee * (float(amt0)*m_exec+float(amt1))
 
                     # Only apply flash fee AFTER confirming the mint will proceed
                     jiter_agent.flash_fees_paid_y = float(getattr(jiter_agent, "flash_fees_paid_y", 0.0)) + flash_fee_y  # type: ignore[attr-defined]
+                    if accounting is not None:
+                        accounting.finance(float(amt0)*float(m_exec)+float(amt1), jit_flash_loan_fee, flash_fee_y)
                     pos = Position(
                         owner=jiter_agent.id,
                         lower=lower,
@@ -4569,6 +4590,8 @@ def simulate(
                     # rebalancing benchmark (otherwise it would cancel in hedged PnL).
                     mint_steps.append(t)
                     mint_sizes.append(L_target)
+                    if accounting is not None:
+                        accounting.action(jiter_agent, 'mint')
                     mint_widths.append(upper - lower)
                     mint_is_passive.append(False)
                     mint_is_jiter.append(True)
@@ -4614,6 +4637,8 @@ def simulate(
                     _unregister_position(pos)
                     pool.add_liquidity_range(pos.lower, pos.upper, -pos.L)
                     _assert_active_liquidity_state_fast("jit_burn")
+                    if accounting is not None:
+                        accounting.action(jiter_agent, 'burn')
                     jiter_agent.L_live = max(0.0, getattr(jiter_agent, "L_live", 0.0) - pos.L)
                     _rebalance_lp_to_target(jiter_agent, ref.m, pool.S)
                     burn_steps.append(t)
@@ -4886,27 +4911,98 @@ def simulate(
                             f"[t={t:03d}] noise swap Y_to_X EXEC dy={used_dy_pre:.6f} dx_out={dx_out_real:.6f} "
                             f"| price {P_pre_exec:.4f}->{pool.price:.4f} | tick {tick_before_exec}->{pool.tick}\n"
                         )
+            def _exec_jit_bundle(order):
+                """Commit all three legs, or restore and replay the target alone."""
+                nonlocal P_pre_exec, execution_key, trader_y_this, dex_notional_y_this
+                nonlocal sr_dex_execs_this, delta_a_cex_this, _pending_rebalance_ids
+                nonlocal executed_smart_swaps, executed_noise_swaps, executed_lp_events
+                nonlocal total_smart_swaps_executed, total_smart_swaps_skipped
+                nonlocal total_noise_swaps_executed, total_noise_swaps_skipped
+                nonlocal smart_swaps_x_to_y, smart_swaps_y_to_x
+                nonlocal noise_swaps_x_to_y, noise_swaps_y_to_x, total_jit_trades_executed
+                nonlocal jit_bundle_logs
+                assert jiter_agent is not None
+                target = order['jit_target']
+                scalars = (P_pre_exec, execution_key, trader_y_this, dex_notional_y_this,
+                           sr_dex_execs_this, delta_a_cex_this, executed_smart_swaps,
+                           executed_noise_swaps, executed_lp_events, total_smart_swaps_executed,
+                           total_smart_swaps_skipped, total_noise_swaps_executed,
+                           total_noise_swaps_skipped, smart_swaps_x_to_y, smart_swaps_y_to_x,
+                           noise_swaps_x_to_y, noise_swaps_y_to_x, total_jit_trades_executed)
+                checkpoint = AtomicJITCheckpoint(
+                    pool=pool, reference=ref, agents=LPs, buckets=positions_by_tick,
+                    shadow_arrays=(_rb_x_prev, _rb_cum_R, _rb_last_M, _rb_init),
+                    pending_ids=_pending_rebalance_ids, accounting=accounting,
+                    accumulators=(sr_acc, noise_acc),
+                    append_only=(mint_steps, mint_sizes, mint_widths, mint_is_passive, mint_is_jiter,
+                                 burn_steps, burn_sizes, burn_is_passive, burn_is_jiter,
+                                 trader_steps, trader_dirs, smart_activity_steps, smart_activity_signs,
+                                 noise_activity_steps, noise_activity_signs,
+                                 jiter_activity_steps, jiter_activity_signs),
+                    mappings=(jit_targets, jit_open_positions, jit_swap_executed))
+                initial_cash = jiter_agent.wallet_y
+                initial_x = jiter_agent.wallet_x
+                initial_positions = len(jiter_agent.positions)
+                jit_bundle_logs = []
+                committed = False
+                failure = None
+                try:
+                    if initial_x != 0.0 or initial_positions:
+                        raise RuntimeError('JIT bundle starts with outstanding inventory or debt')
+                    _exec_one({'type': 'jit_mint', 'target_id': target})
+                    if target in jit_open_positions:
+                        _exec_one(order)
+                        if jit_swap_executed.get(target, False):
+                            _exec_one({'type': 'jit_burn', 'target_id': target})
+                            profit = jiter_agent.wallet_y-initial_cash
+                            committed = (target not in jit_open_positions
+                                         and not jiter_agent.positions and jiter_agent.wallet_x == 0.0
+                                         and math.isfinite(profit) and profit > 0.0)
+                except BaseException as exc:
+                    failure = exc
+                messages = jit_bundle_logs
+                jit_bundle_logs = None
+                if committed and failure is None:
+                    for message in messages:
+                        buffer_log(message)
+                    return
+                checkpoint.restore()
+                _pending_rebalance_ids = checkpoint.pending_ids
+                (P_pre_exec, execution_key, trader_y_this, dex_notional_y_this,
+                 sr_dex_execs_this, delta_a_cex_this, executed_smart_swaps,
+                 executed_noise_swaps, executed_lp_events, total_smart_swaps_executed,
+                 total_smart_swaps_skipped, total_noise_swaps_executed,
+                 total_noise_swaps_skipped, smart_swaps_x_to_y, smart_swaps_y_to_x,
+                 noise_swaps_x_to_y, noise_swaps_y_to_x, total_jit_trades_executed) = scalars
+                if failure is not None:
+                    raise failure.with_traceback(failure.__traceback__)
+                # Rejection concerns the searcher's proposal, not the user's order.
+                jit_targets.pop(target, None)
+                jit_open_positions.pop(target, None)
+                jit_swap_executed.pop(target, None)
+                _exec_one(order)
+
             order_book = list(mempool_orders)
             # Ensure arbitrage intents execute first, then shuffle the rest
             arb_orders = [o for o in order_book if o.get('type') == 'arb']
             non_arb_orders = [o for o in order_book if o.get('type') != 'arb']
-            random.shuffle(non_arb_orders)
-            order_book = list(arb_orders)
-            for o in non_arb_orders:
-                tgt = o.get("jit_target")
-                if tgt is not None and tgt in jit_targets and jiter_agent is not None:
-                    order_book.append({"type": "jit_mint", "target_id": tgt})
-                    order_book.append(o)
-                    order_book.append({"type": "jit_burn", "target_id": tgt})
-                else:
-                    order_book.append(o)
+            if indexed is None:
+                random.shuffle(non_arb_orders)
+            else:
+                non_arb_orders = indexed.ordered(non_arb_orders, 'conditional_mempool_priority', (t,),
+                                                identity=lambda o: o['rng_key'])
+            order_book = list(arb_orders) + list(non_arb_orders)
             tick_before_orders = pool.tick
             buffer_log(
                 f"[t={t:03d}] MEMPOOL before P={P_pre_exec:.4f} | tick={tick_before_orders} | "
                 f"n_orders={len(order_book)}\n"
             )
             for o in order_book:
-                _exec_one(o)
+                tgt = o.get('jit_target')
+                if tgt is not None and tgt in jit_targets and jiter_agent is not None:
+                    _exec_jit_bundle(o)
+                else:
+                    _exec_one(o)
             buffer_log(
                 f"[t={t:03d}] MEMPOOL after P={pool.price:.4f} | tick={pool.tick} | "
                 f"smart_exec={executed_smart_swaps} | noise_exec={executed_noise_swaps} | "
@@ -4929,9 +5025,13 @@ def simulate(
             lp.next_review = int(lp.next_review) - lp_clock_dt
             if lp.next_review <= 0:
                 due.append(i)
-                lp.next_review = int(np.random.geometric(lp.review_rate))
+                lp.next_review = int(np.random.geometric(lp.review_rate) if indexed is None else
+                                     indexed.draw('conditional_review', (t, lp.id), 'geometric', lp.review_rate))
 
-        random.shuffle(due)
+        if indexed is None:
+            random.shuffle(due)
+        else:
+            due = indexed.ordered(due, 'conditional_due_priority', (t,), identity=lambda i: (LPs[i].id,))
 
         def _enable(indices):
             s = set(indices)
@@ -4952,13 +5052,15 @@ def simulate(
         # during that execution phase.
         for k in range(block_time):
             if smart_lambda_micro_step > 0.0:
-                n_smart = int(np.random.poisson(smart_lambda_micro_step))
-                for _ in range(n_smart):
-                    maybe_enqueue_smart_router_intent(ref.m)  # Use current CEX price for fair exchange
+                n_smart = int(np.random.poisson(smart_lambda_micro_step) if indexed is None else
+                              indexed.draw('smart_arrivals', (t*block_time+k,), 'poisson', smart_lambda_micro_step))
+                for ordinal in range(n_smart):
+                    maybe_enqueue_smart_router_intent(ref.m, ('smart', t*block_time+k, ordinal))
             if noise_lambda_micro_step > 0.0:
-                n_noise = int(np.random.poisson(noise_lambda_micro_step))
-                for _ in range(n_noise):
-                    maybe_enqueue_noise_trader_intent(ref.m)  # Use current CEX price for fair exchange
+                n_noise = int(np.random.poisson(noise_lambda_micro_step) if indexed is None else
+                              indexed.draw('noise_arrivals', (t*block_time+k,), 'poisson', noise_lambda_micro_step))
+                for ordinal in range(n_noise):
+                    maybe_enqueue_noise_trader_intent(ref.m, ('noise', t*block_time+k, ordinal))
             ref.diffuse_only()
             _broadcast_price_move(ref.m)
             if k < block_time - 1:
@@ -4979,6 +5081,11 @@ def simulate(
         _enable(due)
 
         # Burns (TP/SL + passive Poisson targets)
+        indexed_lp_counts = ({kind: int(indexed.draw('lp_'+kind+'_count', (t,), 'poisson', rate))
+                              for kind, rate in [('narrow', narrow_mints_lambda_block),
+                                                 ('passive', passive_mints_lambda_block),
+                                                 ('burn', passive_burns_lambda_block)]}
+                             if indexed is not None else {})
         if passive_burns_lambda_block > 0.0:
             burnable_positions: List[Tuple[int, int, int, float]] = []
             for lp_idx in due:
@@ -4990,11 +5097,16 @@ def simulate(
                 for pos in lp.positions:
                     burnable_positions.append((lp.id, pos.lower, pos.upper, float(pos.L)))
             if burnable_positions:
-                n_burn_intents = int(np.random.poisson(passive_burns_lambda_block))
+                n_burn_intents = (int(np.random.poisson(passive_burns_lambda_block)) if indexed is None
+                                  else indexed_lp_counts['burn'])
                 n_burn_intents = min(n_burn_intents, len(burnable_positions))
                 if n_burn_intents > 0:
-                    for lp_id, lower, upper, L_val in random.sample(burnable_positions, k=n_burn_intents):
-                        mempool_orders.append({'type':'lp_burn','lp_id': lp_id,'lower': lower,'upper': upper,'L': L_val})
+                    chosen = (random.sample(burnable_positions, k=n_burn_intents) if indexed is None else
+                              indexed.ordered(burnable_positions, 'conditional_burn_priority', (t,),
+                                              identity=lambda pos: pos[:3])[:n_burn_intents])
+                    for lp_id, lower, upper, L_val in chosen:
+                        mempool_orders.append({'type':'lp_burn','lp_id': lp_id,'lower': lower,'upper': upper,'L': L_val,
+                                               'rng_key': ('burn_passive', t, lp_id, lower, upper)})
 
         for lp_idx in due:
             lp = LPs[lp_idx]
@@ -5011,7 +5123,8 @@ def simulate(
                     to_burn.append(i)
             for i in reversed(to_burn):
                 pos = lp.positions[i]
-                mempool_orders.append({'type':'lp_burn','lp_id': lp.id,'lower': pos.lower,'upper': pos.upper,'L': pos.L})
+                mempool_orders.append({'type':'lp_burn','lp_id': lp.id,'lower': pos.lower,'upper': pos.upper,'L': pos.L,
+                                       'rng_key': ('burn_active', t, lp.id, pos.lower, pos.upper)})
 
         # Recenter (narrow LPs that have been out-of-range past their threshold)
         for lp_idx in due:
@@ -5042,15 +5155,16 @@ def simulate(
                 lower_real = math.log((2.0 * S_now / pool.base_s) / denom, pool.g)
                 lower = pool._snap(int(round(lower_real)))
                 upper = lower + nb * sps
-                eta = _draw_wallet_utilization_factor()
+                recenter_key = ('recenter', t, lp.id, pos.lower, pos.upper)
+                eta = _draw_wallet_utilization_factor(recenter_key)
                 mempool_orders.append({'type':'lp_recenter','lp_id': lp.id,
                                        'old_lower': pos.lower,'old_upper': pos.upper,'old_L': pos.L,
-                                       'new_lower': lower,'new_upper': upper,'eta': eta})
+                                       'new_lower': lower,'new_upper': upper,'eta': eta, 'rng_key': recenter_key})
 
-        def _enqueue_lp_mint(lp: LPAgent, is_passive_mint: bool) -> None:
+        def _enqueue_lp_mint(lp: LPAgent, is_passive_mint: bool, event_key=()) -> None:
             if lp.cooldown > 0:
                 return
-            eta = _draw_wallet_utilization_factor()
+            eta = _draw_wallet_utilization_factor(event_key)
 
             S_now = agent_S_ref
             n_bands: Optional[int] = None
@@ -5076,7 +5190,8 @@ def simulate(
                 if upper <= lower:
                     upper = lower + pool.tick_spacing
 
-            mempool_orders.append({'type':'lp_mint','lp_id': lp.id,'lower': lower,'upper': upper,'eta': eta})
+            mempool_orders.append({'type':'lp_mint','lp_id': lp.id,'lower': lower,'upper': upper,'eta': eta,
+                                   'rng_key': event_key})
 
         # New mints (Poisson targets; respect due/cooldown)
         if narrow_mints_lambda_block > 0.0:
@@ -5091,9 +5206,13 @@ def simulate(
                     continue
                 narrow_candidates.append(lp)
             if narrow_candidates:
-                n_mints = int(np.random.poisson(narrow_mints_lambda_block))
-                for _ in range(n_mints):
-                    _enqueue_lp_mint(random.choice(narrow_candidates), is_passive_mint=False)
+                n_mints = (int(np.random.poisson(narrow_mints_lambda_block)) if indexed is None
+                           else indexed_lp_counts['narrow'])
+                for ordinal in range(n_mints):
+                    chosen = (random.choice(narrow_candidates) if indexed is None else
+                              indexed.ordered(narrow_candidates, 'conditional_mint_narrow_priority', (t, ordinal),
+                                              identity=lambda lp: (lp.id,))[0])
+                    _enqueue_lp_mint(chosen, is_passive_mint=False, event_key=('mint_narrow', t, ordinal))
 
         if passive_mints_lambda_block > 0.0:
             passive_candidates = []
@@ -5107,9 +5226,13 @@ def simulate(
                     continue
                 passive_candidates.append(lp)
             if passive_candidates:
-                n_mints = int(np.random.poisson(passive_mints_lambda_block))
-                for _ in range(n_mints):
-                    _enqueue_lp_mint(random.choice(passive_candidates), is_passive_mint=True)
+                n_mints = (int(np.random.poisson(passive_mints_lambda_block)) if indexed is None
+                           else indexed_lp_counts['passive'])
+                for ordinal in range(n_mints):
+                    chosen = (random.choice(passive_candidates) if indexed is None else
+                              indexed.ordered(passive_candidates, 'conditional_mint_passive_priority', (t, ordinal),
+                                              identity=lambda lp: (lp.id,))[0])
+                    _enqueue_lp_mint(chosen, is_passive_mint=True, event_key=('mint_passive', t, ordinal))
 
         # Execute all mempool intents (traders + LPs) in random order
         L_pre_trader_this = pool.L_active
@@ -5273,6 +5396,8 @@ def simulate(
                 lp_wallet_active += wallet_value_y
                 lp_wealth_active += wealth_now
         lp_lvr_total = lp_fee_value_total - lp_total
+        if accounting is not None:
+            accounting.snapshot(t, LPs, pool.S, ref.m)
         lp_lvr_active = lp_fee_value_active - lp_total_active
         lp_lvr_passive = lp_fee_value_passive - lp_total_passive
         lp_pnl_total_final = lp_total
@@ -5504,11 +5629,50 @@ def simulate(
         np.asarray(arb_residual_gap_token1, dtype=float),
     )
 
+    rng_metadata = {'protocol': 'legacy', 'seed': int(seed),
+                    'scope': 'global NumPy/Python streams; repeatability is not paired-input certification'}
+    if indexed is not None:
+        exogenous_keys = ['block_time', 'T', 'N_LP', 'passive_lp_share', 'cex_mu', 'cex_sigma',
+                          'cex_sigma_mode', 'cex_heston_scheme', 'cex_heston_substeps', 'cex_heston_kappa',
+                          'cex_heston_theta', 'cex_heston_sigma_v', 'cex_heston_rho', 'cex_heston_v0',
+                          'cex_heston_theta_schedule', 'initial_binom_N', 'initial_total_L',
+                          'trader_mean', 'trader_sigma', 'binom_n', 'binom_p', 'k_out_min', 'k_out_max']
+        exogenous_spec = {key: initial_params[key] for key in exogenous_keys}
+        exogenous_spec.update(smart_lambda_per_second=smart_lambda_micro_step,
+                              noise_lambda_per_second=noise_lambda_micro,
+                              narrow_targets_per_block=narrow_mints_lambda_block,
+                              passive_targets_per_block=passive_mints_lambda_block,
+                              burn_targets_per_block=passive_burns_lambda_block,
+                              tau_seconds=tau_seconds_f, tau_legacy=tau_int,
+                              market_draw_order='variance_then_independent_price_normal')
+        if noise_fee_kappa > 0:
+            exogenous_spec['noise_demand'] = dict(
+                model='exponential_committed_fee_1bps_v1', kappa=noise_fee_kappa,
+                reference_fee_bps=1.0, reference_rate_per_second=noise_lambda_micro,
+                rate_is_endogenous=True)
+        shared_domains = ['market', 'smart_arrivals', 'noise_arrivals', 'smart_side', 'noise_side',
+                          'smart_notional', 'noise_notional', 'initial_lp_role', 'initial_review',
+                          'initial_kout', 'width_noise', 'theta_schedule', 'jit_attempt',
+                          'lp_narrow_count', 'lp_passive_count', 'lp_burn_count']
+        if noise_fee_kappa > 0:
+            shared_domains = [domain for domain in shared_domains if not domain.startswith('noise_')]
+        rng_metadata = indexed.publish(results_root_path, {
+            'scope': 'indexed random inputs; eligibility, execution and impacted prices remain endogenous',
+            'shared_exogenous_domains': shared_domains,
+            'conditional_domains_rule': 'prefix conditional_; compare keyed intersection, not whole-domain hash',
+            'position_identity': 'owner/lower/upper slot at scheduling time; merged same-range state is endogenous',
+            'effective_exogenous_spec': exogenous_spec,
+            'completed_blocks': last_completed_t+1,
+        })
+
+    accounting_metadata = accounting.publish(results_root_path) if accounting is not None else None
     if light_mode:
         sr_pnl_steps_arr = np.asarray(sr_pnl_steps, dtype=float)
         noise_pnl_steps_arr = np.asarray(noise_pnl_steps, dtype=float)
         arb_pnl_steps_arr = np.asarray(arb_pnl_steps, dtype=float)
         return {
+            "rng_protocol": rng_metadata,
+            **({'accounting': accounting_metadata} if accounting_metadata is not None else {}),
             "smart_router_pnl_cum": np.cumsum(sr_pnl_steps_arr).tolist(),
             "noise_trader_pnl_cum": np.cumsum(noise_pnl_steps_arr).tolist(),
             "arb_pnl_cum": np.cumsum(arb_pnl_steps_arr).tolist(),
@@ -5526,6 +5690,7 @@ def simulate(
             "lp_unhedged_active": list(lp_unhedged_active_series),
             "lp_unhedged_passive": list(lp_unhedged_passive_series),
             "fee_series": list(fee_series),
+            "noise_arrival_rate_series": list(noise_arrival_rate_series),
             "fee_x_to_y_series": list(fee_x_to_y_series),
             "fee_y_to_x_series": list(fee_y_to_x_series),
             "fee_use_ewma": bool(fee_use_ewma),
@@ -5612,7 +5777,9 @@ def simulate(
     sigma_panel = heston_mode
 
     if requested_record_keys is not None:
-        selective_results: Dict[str, Any] = {}
+        selective_results: Dict[str, Any] = {"rng_protocol": rng_metadata}
+        if accounting_metadata is not None:
+            selective_results['accounting'] = accounting_metadata
         if "DEX_price" in requested_record_keys:
             selective_results["DEX_price"] = P_series.tolist()
         if "CEX_price" in requested_record_keys:
@@ -5631,6 +5798,8 @@ def simulate(
             selective_results["fee_mean"] = float(fee_mean)
         if "fee_series" in requested_record_keys:
             selective_results["fee_series"] = list(fee_series)
+        if "noise_arrival_rate_series" in requested_record_keys:
+            selective_results["noise_arrival_rate_series"] = list(noise_arrival_rate_series)
         if "fee_x_to_y_series" in requested_record_keys:
             selective_results["fee_x_to_y_series"] = list(fee_x_to_y_series)
         if "fee_y_to_x_series" in requested_record_keys:
@@ -5846,6 +6015,8 @@ def simulate(
         )
 
     return {
+        "rng_protocol": rng_metadata,
+        **({'accounting': accounting_metadata} if accounting_metadata is not None else {}),
         "DEX_price": P_series,
         "CEX_price": M_series,
         "cex_dex_spread_token1": cex_dex_spread_token1,
@@ -5920,6 +6091,7 @@ def simulate(
         "lp_lvr_passive_series": lp_lvr_passive_series.tolist(),
         "trader_exec_count": trader_exec_count,
         "fee_series": fee_series,
+        "noise_arrival_rate_series": noise_arrival_rate_series,
         "fee_x_to_y_series": fee_x_to_y_series,
         "fee_y_to_x_series": fee_y_to_x_series,
         "fee_mode": fee_mode,
@@ -5979,6 +6151,10 @@ if __name__ == "__main__":
 
     config_path = Path(args.config).expanduser().resolve()
     scenario_label, params = load_simulation_parameters(config_path, simulate_func=simulate)
+    from core.randomness import IndexedRandomness, validate_rng_protocol
+    validate_rng_protocol(params['rng_protocol'], params['rng_trace'])
+    if params['rng_protocol'] == 'indexed_v1':
+        IndexedRandomness(params['seed'])  # validate seed before creating any output
 
     # Derive a scenario-specific output root under abm_results/scenarios/<name>.
     scenario_root = scenario_output_root(config_path)
@@ -6008,6 +6184,14 @@ if __name__ == "__main__":
 
     metadata: Dict[str, Any] = dict(manifest.to_dict())
     import sys
+    import hashlib
+    reference_sources = ("core/utils.py", "core/heston.py", "core/randomness.py", "core/jit.py",
+                         "core/noise_demand.py", "scripts/run.py")
+    if params.get('accounting_trace', False):
+        reference_sources += ('core/accounting.py', 'core/agents.py', 'core/uniswapv3_pool.py')
+    repository_root = Path(__file__).resolve().parents[1]
+    source_sha256 = {rel: hashlib.sha256((repository_root / rel).read_bytes()).hexdigest()
+                     for rel in reference_sources}
     metadata.update(
         {
             "scenario_label": str(scenario_label),
@@ -6017,6 +6201,13 @@ if __name__ == "__main__":
             "run_root": str(run_root),
             "argv": list(sys.argv),
             "simulate_params": {k: _jsonable(v) for k, v in params.items()},
+            "reference_process": {
+                "sigma_mode": params["cex_sigma_mode"],
+                "scheme": params["cex_heston_scheme"],
+                "substeps_per_second": params["cex_heston_substeps"],
+                "source_sha256": source_sha256,
+                "scope": "integration identity, not empirical calibration or paired RNG certification",
+            },
         }
     )
     write_json(run_root / "metadata.json", metadata)
@@ -6029,6 +6220,24 @@ if __name__ == "__main__":
     print(f"[run] output:   {run_root}")
 
     out = simulate(**params)
+    metadata['rng_protocol'] = out['rng_protocol']
+    if params.get('accounting_trace', False):
+        import json
+
+        from core.accounting import replica_rows, write_replica_csv
+        accounting_meta = dict(out['accounting'])
+        ledger = json.loads(Path(accounting_meta['path']).read_text())
+        rows = replica_rows(ledger, int(params.get('skip_step', 0)))
+        for row in rows:
+            row.update(fee_mode=fee_mode, rng_protocol=params.get('rng_protocol', 'legacy'))
+        summary_path = run_root/'accounting_replicas.csv'
+        write_replica_csv(summary_path, rows)
+        accounting_meta['summary_path'] = str(summary_path.resolve())
+        metadata['accounting'] = accounting_meta
+    if any(hashlib.sha256((repository_root / rel).read_bytes()).hexdigest() != digest
+           for rel, digest in source_sha256.items()):
+        raise RuntimeError("Reference-process source changed during the simulation; output not certified")
+    write_json(run_root / "metadata.json", metadata)
 
     def _last(values: Any) -> float:
         if isinstance(values, (list, tuple)) and values:

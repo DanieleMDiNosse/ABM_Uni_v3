@@ -1,0 +1,18 @@
+schema_version: 1
+source_scenario: configs/scenarios/jedc_revision_A03_arrivals_pilot.yml
+block_times:
+- 2
+- 5
+- 10
+horizon_seconds: 600
+seeds:
+- 10
+- 11
+- 12
+- 13
+rate_units:
+- per_second
+- per_block
+protocols:
+- legacy
+- indexed_v1

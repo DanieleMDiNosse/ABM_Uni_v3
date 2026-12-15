@@ -1,5 +1,9 @@
+import hashlib
+import json
+import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 from scripts.analysis import run_paper_figures
@@ -109,3 +113,35 @@ def test_fee_override_config_can_disable_ewma_for_microstructure_diagnostics(tmp
     data = yaml.safe_load(generated.read_text(encoding="utf-8"))
     assert data["simulate"]["fee_mode"] == "toxicity"
     assert data["simulate"]["fee_use_ewma"] is False
+
+
+@pytest.mark.parametrize('trace_enabled', [False, True])
+def test_real_figure_runner_retains_indexed_receipts_after_scenario_context(tmp_path, monkeypatch, trace_enabled):
+    root = Path(__file__).resolve().parents[1]
+    config = yaml.safe_load((root/'configs/scenarios/jedc_revision_A02_rng_pilot.yml').read_text())
+    config['simulate'].update(T=2, rng_trace=trace_enabled, cex_heston_substeps=4)
+    path = tmp_path/'scenario.yml'
+    path.write_text(yaml.safe_dump(config))
+    monkeypatch.setattr(sys, 'argv', ['run_paper_figures', '--config', str(path), '--runs', '1',
+                                     '--models', 'Model0', '--fee-modes', 'static', '--max-workers', '1',
+                                     '--seed-base', '10', '--skip', '0', '--skip-microstructure', '--skip-blocksize',
+                                     '--output-dir', str(tmp_path/'figures'), '--image-dir', str(tmp_path/'images'),
+                                     '--table-dir', str(tmp_path/'tables')])
+    # Exercise the real process-pool and parent lifecycle, not image rendering.
+    monkeypatch.setattr(run_paper_figures, 'save_figure', lambda *args, **kwargs: None)
+    for name in ['volatility_binned_analysis_from_artifacts', 'pnl_summary_table',
+                 'dex_share_barplot', 'fee_value_barplot', 'mean_fee_barplot']:
+        monkeypatch.setattr(run_paper_figures, name, lambda *args, **kwargs: None)
+    run_paper_figures.main()
+    manifests = list((tmp_path/'figures/rng_inputs').rglob('rng_manifest.json'))
+    assert len(manifests) == 1
+    manifest = json.loads(manifests[0].read_text())
+    assert manifest['rng_protocol'] == 'indexed_v1'
+    assert len(manifest['rng_receipts']) == 1
+    receipt = manifest['rng_receipts'][0]
+    assert json.loads(Path(receipt['receipt_path']).read_text()) == receipt
+    assert (receipt['trace_path'] is not None) == trace_enabled
+    if trace_enabled:
+        assert Path(receipt['trace_path']).is_file()
+    for rel, sha in manifest['artifact_sha256'].items():
+        assert hashlib.sha256((manifests[0].parent/rel).read_bytes()).hexdigest() == sha

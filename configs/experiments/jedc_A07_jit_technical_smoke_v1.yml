@@ -1,0 +1,17 @@
+# Functional A07 check only; does not authorize the economic pilot or long run.
+schema_version: 1
+scope: technical_smoke
+model: Model1
+noise_share: 0.5
+policies:
+  - toxicity
+  - matched_toxicity
+  - static_100bps
+environments:
+  - 'off'
+  - 'on'
+seeds: [1009]
+blocks: 16
+start_block: 4
+workers: 2
+baseline: abm_results/scenarios/jedc_revision_A05_benchmarks/long_13000_3000_parallel8_v1

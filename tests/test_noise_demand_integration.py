@@ -1,0 +1,133 @@
+"""Real-simulator checks of A06b rate semantics and passive observation."""
+import json
+import math
+import random
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from scripts.analysis import demand_mix as d
+from scripts.run import load_simulation_parameters, simulate
+
+
+def parameters(root, **changes):
+    _, params = load_simulation_parameters(Path('configs/scenarios/jedc_jit_atomic_smoke_v1.yml'), simulate)
+    return params | dict(T=4, skip_step=1, light_mode=False, record_keys=None,
+                         p_jit=0., N_jit=0, seed=1109, results_root=str(root),
+                         smart_trades_per_second=.3, noise_trades_per_second=.8) | changes
+
+
+def economic_identity(out):
+    keys = d.NATIVE + ['DEX_price', 'CEX_price']
+    return {k: np.asarray(out[k]).tolist() for k in keys}
+
+
+def receipt(out):
+    return json.loads(Path(out['rng_protocol']['receipt_path']).read_text())
+
+
+@pytest.mark.parametrize('fee', [.00005, .0001, .001])
+@pytest.mark.parametrize('protocol', ['legacy', 'indexed_v1'])
+def test_applied_rate_matches_fee_and_original_poisson_draws(tmp_path, fee, protocol):
+    kappa = math.log(2)/9
+    params = parameters(tmp_path/'run', fee_mode='static', f0=fee, f_min=fee, f_max=fee,
+                        noise_fee_kappa=kappa, rng_protocol=protocol)
+    native, draws, funnel = d.observe(params)
+    expected = .8*math.exp(-kappa*(10000*fee-1))
+    assert native['noise_arrival_rate_series'] == pytest.approx([expected]*4, rel=1e-14)
+    selected = [x for x in draws if x['domain'] == 'noise_arrivals']
+    assert len(selected) == 20
+    assert [x['mean'] for x in selected] == pytest.approx([expected]*20, rel=1e-14)
+    assert sum(x['value'] for x in selected) == sum(x['noise_arrivals'] for x in funnel)
+    assert all(x['noise_cex_exec'] == 0 for x in funnel)
+
+
+@pytest.mark.parametrize('protocol', ['legacy', 'indexed_v1'])
+def test_explicit_zero_preserves_default_outputs_ledger_and_rng(tmp_path, protocol):
+    common = dict(rng_protocol=protocol, f0=.001, f_min=.001, f_max=.001)
+    random.seed(71)
+    np.random.seed(71)
+    a = simulate(**parameters(tmp_path/'omitted', **common))
+    random.seed(71)
+    np.random.seed(71)
+    z = simulate(**parameters(tmp_path/'zero', noise_fee_kappa=0., **common))
+    assert economic_identity(a) == economic_identity(z)
+    assert json.loads(Path(a['accounting']['path']).read_text()) == json.loads(
+        Path(z['accounting']['path']).read_text())
+    if protocol == 'indexed_v1':
+        ra, rz = receipt(a), receipt(z)
+        ra.pop('receipt_path')
+        rz.pop('receipt_path')
+        assert ra == rz
+
+
+@pytest.mark.parametrize('kappa', [math.log(2)/9, math.log(10)/9])
+def test_one_bps_is_exact_invariance_control(tmp_path, kappa):
+    common = dict(fee_mode='static', f0=.0001, f_min=.0001, f_max=.0001)
+    a, ad, af = d.observe(parameters(tmp_path/'zero', noise_fee_kappa=0., **common))
+    z, zd, zf = d.observe(parameters(tmp_path/'positive', noise_fee_kappa=kappa, **common))
+    assert economic_identity(a) == economic_identity(z)
+    assert ad == zd and af == zf
+    assert receipt(a)['domains'] == receipt(z)['domains']
+    assert a['noise_arrival_rate_series'] == z['noise_arrival_rate_series'] == [.8]*4
+
+
+def test_dynamic_rate_uses_current_committed_fee_before_intake(tmp_path):
+    kappa = math.log(2)/9
+    params = parameters(tmp_path/'dynamic', noise_fee_kappa=kappa, fee_mode='toxicity',
+                        f0=.0001, f_min=.00001, f_max=.01)
+    out, draws, _ = d.observe(params)
+    for t, fee in enumerate(out['fee_series']):
+        expected = .8*math.exp(-kappa*(10000*fee-1))
+        assert out['noise_arrival_rate_series'][t] == pytest.approx(expected, rel=1e-14)
+        assert all(x['mean'] == pytest.approx(expected, rel=1e-14) for x in draws
+                   if x['domain'] == 'noise_arrivals' and x['block'] == t)
+    assert any(f != params['f0'] for f in out['fee_series'])
+
+
+def test_observer_does_not_change_elastic_native_ledger_or_rng(tmp_path):
+    params = parameters(tmp_path/'direct', noise_fee_kappa=math.log(2)/9)
+    direct = simulate(**params)
+    observed, _, _ = d.observe(params | dict(results_root=str(tmp_path/'observed')))
+    assert economic_identity(direct) == economic_identity(observed)
+    assert direct['noise_arrival_rate_series'] == observed['noise_arrival_rate_series']
+    assert receipt(direct)['domains'] == receipt(observed)['domains']
+    assert json.loads(Path(direct['accounting']['path']).read_text()) == json.loads(
+        Path(observed['accounting']['path']).read_text())
+
+
+def test_directional_fee_mode_requires_explicit_demand_semantics(tmp_path):
+    with pytest.raises(ValueError, match='symmetric|directional'):
+        simulate(**parameters(tmp_path/'invalid', noise_fee_kappa=.1, fee_mode='linear_asymmetric'))
+    assert not (tmp_path/'invalid').exists()
+
+
+@pytest.mark.parametrize('kappa', [True, -.1, float('nan'), float('inf')])
+def test_invalid_kappa_fails_before_output_creation(tmp_path, kappa):
+    with pytest.raises(ValueError, match='kappa'):
+        simulate(**parameters(tmp_path/'invalid', noise_fee_kappa=kappa))
+    assert not (tmp_path/'invalid').exists()
+
+
+def test_positive_kappa_receipt_does_not_certify_noise_as_shared_exogenous(tmp_path):
+    out = simulate(**parameters(tmp_path/'elastic', noise_fee_kappa=.1))
+    metadata = receipt(out)
+    assert not {'noise_arrivals', 'noise_side', 'noise_notional'} & set(metadata['shared_exogenous_domains'])
+    assert metadata['effective_exogenous_spec']['noise_demand']['kappa'] == .1
+
+
+def test_new_keyword_does_not_shift_existing_positional_parameters():
+    import inspect
+
+    names = list(inspect.signature(simulate).parameters)
+    assert names[-3:] == ['log_flush_every', 'noise_fee_kappa', 'external_impact_scale']
+
+
+def test_historical_bridge_explicitly_migrates_only_neutral_defaults():
+    from scripts.analysis import jit_counterfactuals as j
+
+    _, base, _, evidence = j.historical_inputs(j.ROOT/j.BASELINE)
+    assert base['noise_fee_kappa'] == 0.
+    assert evidence['parameter_migration'] == {'noise_fee_kappa': 0., 'external_impact_scale': 1.}
+    assert evidence['historical_producer_equals_current'] is False

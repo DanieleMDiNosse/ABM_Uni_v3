@@ -1,0 +1,12 @@
+schema_version: 1
+scope: pilot
+information_scope: separate_onchain_and_oracle
+source_scenario: configs/scenarios/jedc_revision_A05_benchmark_pilot.yml
+models: [Model1, Model0]
+dynamic_policies: [volatility_dex, volatility_cex, toxicity]
+static_bps: [1, 5, 10, 15, 30, 100]
+calibration_seeds: [110, 111]
+evaluation_seeds: [210, 211, 212]
+blocks: 40
+start_block: 8
+selection: mean_ordinary_H_y

@@ -1,0 +1,10 @@
+# Authorized A12 4-policy signal-vs-LVR diagnostic campaign (T1500/start300, N=3).
+schema_version: 1
+scope: pilot_1500_300_v1
+model: Model1
+policies: [matched_toxicity, volatility_dex, volatility_cex, toxicity]
+seeds: [1701, 1702, 1703]
+blocks: 1500
+start_block: 300
+workers: 6
+baseline: abm_results/scenarios/jedc_revision_A05_benchmarks/long_13000_3000_parallel8_v1

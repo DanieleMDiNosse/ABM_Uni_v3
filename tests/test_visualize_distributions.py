@@ -41,6 +41,49 @@ def test_build_distribution_params_reads_width_rule_controls() -> None:
     assert params.slope_s == 2.5
 
 
+def test_distribution_reference_respects_qem_scheme_and_substeps() -> None:
+    from core.utils import ReferenceMarket
+
+    params = build_distribution_params({'cex_heston_scheme': 'qe_m', 'cex_heston_substeps': 4},
+                                       n_steps=4, n_samples=10)
+    assert params.cex_heston_scheme == 'qe_m'
+    assert params.cex_heston_substeps == 4
+    prices, vols = visualize_distributions.simulate_reference_market_path(params)
+    np.random.seed(params.seed)
+    ref = ReferenceMarket(m=params.initial_price, mu=params.cex_mu, sigma=params.cex_sigma,
+                          kappa=1e-3, sigma_mode=params.cex_sigma_mode,
+                          heston_kappa=params.cex_heston_kappa, heston_theta=params.cex_heston_theta,
+                          heston_sigma_v=params.cex_heston_sigma_v, heston_rho=params.cex_heston_rho,
+                          heston_v0=params.cex_heston_v0, heston_scheme='qe_m', heston_substeps=4)
+    expected_prices, expected_vols = [ref.m], [ref.sigma]
+    for _ in range(params.n_steps):
+        ref.diffuse_only()
+        expected_prices.append(ref.m)
+        expected_vols.append(ref.sigma)
+    assert prices == expected_prices
+    assert vols == expected_vols
+
+
+def test_distribution_reference_respects_indexed_protocol_without_global_rng() -> None:
+    from core.randomness import IndexedRandomness
+    from core.utils import ReferenceMarket
+
+    params = build_distribution_params({'rng_protocol': 'indexed_v1', 'cex_heston_scheme': 'qe_m',
+                                        'cex_heston_substeps': 4}, n_steps=3, n_samples=10)
+    assert params.rng_protocol == 'indexed_v1'
+    prices, vols = visualize_distributions.simulate_reference_market_path(params)
+    ref = ReferenceMarket(m=params.initial_price, mu=params.cex_mu, sigma=params.cex_sigma,
+                          kappa=1e-3, sigma_mode=params.cex_sigma_mode,
+                          heston_kappa=params.cex_heston_kappa, heston_theta=params.cex_heston_theta,
+                          heston_sigma_v=params.cex_heston_sigma_v, heston_rho=params.cex_heston_rho,
+                          heston_v0=params.cex_heston_v0, heston_scheme='qe_m', heston_substeps=4,
+                          random_source=IndexedRandomness(params.seed))
+    for i in range(1, 4):
+        ref.diffuse_only()
+        assert prices[i] == ref.m
+        assert vols[i] == ref.sigma
+
+
 def test_sample_post_burn_cooldown_matches_scheduler_units(monkeypatch) -> None:
     """Cooldown draws should stay in blocks unless tau_seconds is set, then scale by block_time."""
 

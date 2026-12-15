@@ -1,0 +1,27 @@
+# Bidirectional synchronization configuration between ABM_Uni_v3/paper/
+# and the separate Overleaf git repository.
+#
+# Paths are resolved relative to the ABM_Uni_v3 repository root unless absolute.
+overleaf_repo: ../ABM_Uni_v3_overleaf
+overleaf_branch: main
+paper_dir: paper
+
+# Primary LaTeX entrypoints kept in sync between paper_dir and overleaf_repo.
+# Active \includegraphics, \input, \include, \bibliography, and \addbibresource
+# dependencies are discovered automatically (ignoring % comments and \iffalse...\fi).
+entrypoints:
+  - ABM_paper.tex
+  - response_to_reviewers.tex
+
+# Additional text files always kept in sync alongside the entrypoints.
+extra_text_files:
+  - bibliography.bib
+
+# Files owned exclusively by Overleaf that must NEVER be overwritten or pruned.
+overleaf_only_protected:
+  - cover_letter.tex
+
+# Directories inside Overleaf whose obsolete files are cleaned up when --prune is used.
+managed_dirs:
+  - images
+  - tables

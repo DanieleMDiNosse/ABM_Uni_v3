@@ -1,0 +1,11 @@
+schema_version: 1
+scope: pilot_only
+baseline: abm_results/scenarios/jedc_revision_A05_benchmarks/long_13000_3000_parallel8_v1
+models: [Model1, Model0]
+noise_shares: [0.25, 0.5, 0.75]
+total_rate: 0.32
+policies: three_dynamic_selected_and_baseline_matched
+seeds: [810, 811, 812]
+blocks: 40
+start_block: 8
+workers: 8

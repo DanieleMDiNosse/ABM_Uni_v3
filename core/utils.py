@@ -13,6 +13,7 @@ from tqdm import tqdm
 import yaml
 import inspect
 
+from core.heston import qe_m_step, validate_heston_discretization, validate_qe_parameters
 from core.numba_accel import _current_amounts_impl
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -140,6 +141,10 @@ class ReferenceMarket:
     heston_sigma_v: Optional[float] = None   # vol of variance
     heston_rho: Optional[float] = None       # corr between price and variance shocks
     heston_v0: Optional[float] = None        # initial variance; if None fall back to sigma^2
+    heston_scheme: str = "euler_legacy"      # preserve historical law unless explicitly opted in
+    heston_substeps: int = 1                # internal integrations per one physical second (QE-M only)
+    random_source: Any = field(default=None, repr=False)
+    _random_second: int = field(init=False, default=0, repr=False)
     _heston_v: float = field(init=False, default=0.0, repr=False)
 
     def __post_init__(self):
@@ -153,6 +158,7 @@ class ReferenceMarket:
                 f"Invalid sigma_mode '{self.sigma_mode}'. Use 'static' or 'heston'."
             )
         self.sigma_mode = mode
+        validate_heston_discretization(self.heston_scheme, self.heston_substeps)
 
         if self.sigma_mode == "heston":
             # Validate required Heston parameters.
@@ -169,6 +175,12 @@ class ReferenceMarket:
                 raise ValueError(
                     f"Heston sigma_mode requires parameters: {', '.join(missing)}."
                 )
+            if self.heston_scheme == "qe_m":
+                validate_qe_parameters(kappa=self.heston_kappa, theta=self.heston_theta,
+                                       eta=self.heston_sigma_v, rho=self.heston_rho, mu=self.mu)
+                initial_v = self.heston_v0 if self.heston_v0 is not None else self.sigma
+                if isinstance(initial_v, (bool, np.bool_)) or not math.isfinite(initial_v):
+                    raise ValueError("QE-M initial variance/volatility must be finite and non-Boolean")
             if self.heston_kappa <= 0.0:
                 raise ValueError("heston_kappa must be positive for Heston sigma_mode.")
             if self.heston_theta is None or self.heston_theta < 0.0:
@@ -179,6 +191,13 @@ class ReferenceMarket:
                 raise ValueError("heston_rho must be in [-1, 1] for Heston sigma_mode.")
 
             # Initialize variance v_0. Prefer explicit heston_v0, fall back to sigma^2.
+            if self.heston_scheme == "qe_m":
+                v0 = float(self.heston_v0) if self.heston_v0 is not None else float(self.sigma) * float(self.sigma)
+                if (self.heston_v0 is None and self.sigma < 0) or not math.isfinite(v0) or v0 < 0:
+                    raise ValueError("QE-M initial variance/volatility must be finite and nonnegative")
+                self._heston_v = v0  # Zero is meaningful; no inherited legacy variance floor.
+                self.sigma = math.sqrt(v0)
+                return
             if self.heston_v0 is not None:
                 v0 = float(self.heston_v0)
                 if v0 <= 0.0:
@@ -192,6 +211,12 @@ class ReferenceMarket:
             self._heston_v = max(1e-18, v0)
             # Keep sigma in sync with sqrt(variance) for downstream consumers (plots, etc.).
             self.sigma = math.sqrt(self._heston_v)
+
+    def _normal_draws(self, count: int, substep: int = 0):
+        """Innovations indexed by physical second/substep, or unchanged legacy draws."""
+        if self.random_source is None:
+            return [np.random.normal() for _ in range(count)]
+        return self.random_source.draw('market', (self._random_second, substep), 'normal', size=count)
 
     def _diffuse_heston(self) -> None:
         """
@@ -207,7 +232,7 @@ class ReferenceMarket:
         # Guard: this should only be called in Heston mode, but keep it robust.
         if self.sigma_mode != "heston":
             # Fallback to GBM update if misused.
-            z = np.random.normal()
+            z = self._normal_draws(1)[0]
             self.m *= math.exp(self.mu - 0.5 * self.sigma**2 + self.sigma * z)
             self.m = max(1e-12, self.m)
             return
@@ -215,8 +240,7 @@ class ReferenceMarket:
         v_t = max(0.0, float(self._heston_v))
         dt = 1.0
         # Two independent standard normals
-        z1 = np.random.normal()
-        z2 = np.random.normal()
+        z1, z2 = self._normal_draws(2)
         sqrt_v_t = math.sqrt(max(v_t, 0.0))
 
         # Variance update (full truncation to keep v >= 0)
@@ -261,11 +285,24 @@ class ReferenceMarket:
     def diffuse_only(self) -> float:
         """Diffuse the reference price via GBM/Heston without additional impact."""
         if self.sigma_mode == "heston":
-            self._diffuse_heston()
+            if self.heston_scheme == "qe_m":
+                v, log_m = self._heston_v, math.log(max(self.m, 1e-18))
+                dt = 1.0 / self.heston_substeps
+                for substep in range(self.heston_substeps):
+                    z_variance, z_price = self._normal_draws(2, substep)
+                    v, ret = qe_m_step(v, dt, kappa=self.heston_kappa, theta=self.heston_theta,
+                                      eta=self.heston_sigma_v, rho=self.heston_rho, mu=self.mu,
+                                      z_price=z_price, z_variance=z_variance)
+                    log_m += ret
+                price = max(1e-12, math.exp(log_m))
+                self._heston_v, self.sigma, self.m = v, math.sqrt(v), price
+            else:
+                self._diffuse_heston()
         else:
-            z = np.random.normal()
+            z = self._normal_draws(1)[0]
             self.m *= math.exp(self.mu - 0.5 * self.sigma**2 + self.sigma * z)
             self.m = max(1e-12, self.m)
+        self._random_second += 1
         return self.m
 
 
@@ -312,6 +349,7 @@ def bootstrap_initial_binomial_hill_sharded(
     ax: Optional[Axes] = None,
     title: Optional[str] = None,
     seed_is_passive: bool = True,
+    random_source: Any = None,
 ) -> List:
     """
     Split the binomial hill across `num_seed_lps` seed LPs so burns are staggered.
@@ -342,7 +380,8 @@ def bootstrap_initial_binomial_hill_sharded(
             lp.review_rate = min(1.0, 1.0 / max(1e-12, float(tau_seconds_f)))
         else:
             lp.review_rate = 1.0 / max(1, tau)
-        lp.next_review = int(np.random.geometric(lp.review_rate))
+        lp.next_review = int(np.random.geometric(lp.review_rate) if random_source is None else
+                             random_source.draw('initial_review', (sid,), 'geometric', lp.review_rate))
         lp.cooldown = 0
         lp.can_act = False
         seed_LPs.append(lp)

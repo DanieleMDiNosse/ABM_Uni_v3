@@ -1,0 +1,18 @@
+# Separately authorized A07 evaluation; not an economic-review closure.
+# No refit: frozen A05 controls, same new producer for off/on, fresh seeds.
+schema_version: 1
+scope: long_13000_3000_v1
+model: Model1
+noise_share: 0.5
+policies:
+  - toxicity
+  - matched_toxicity
+  - static_100bps
+environments:
+  - 'off'
+  - 'on'
+seeds: [1010, 1011, 1012]
+blocks: 13000
+start_block: 3000
+workers: 2
+baseline: abm_results/scenarios/jedc_revision_A05_benchmarks/long_13000_3000_parallel8_v1

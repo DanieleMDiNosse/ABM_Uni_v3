@@ -1,0 +1,11 @@
+# Bounded A09 only. Validation does not launch simulations; no refit.
+schema_version: 1
+scope: pilot_200_40_v1
+model: Model1
+impact_scales: [1.0, 0.0]
+policies: [toxicity, matched_toxicity]
+seeds: [1401, 1402, 1403]
+blocks: 200
+start_block: 40
+workers: 2
+baseline: abm_results/scenarios/jedc_revision_A05_benchmarks/long_13000_3000_parallel8_v1

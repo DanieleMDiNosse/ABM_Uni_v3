@@ -837,3 +837,22 @@ class TestSimulationValidation:
         sigma_series = out["cex_sigma_series"]
         assert len(sigma_series) == 3
         assert all(s >= 0.0 for s in sigma_series)
+
+    def test_qem_simulation_keeps_microstep_clock_and_is_repeatable(self, tmp_path, monkeypatch):
+        calls = []
+        original = ReferenceMarket.diffuse_only
+
+        def observed(ref):
+            calls.append((ref.heston_scheme, ref.heston_substeps))
+            return original(ref)
+
+        monkeypatch.setattr(ReferenceMarket, 'diffuse_only', observed)
+        params = _base_simulate_kwargs(
+            tmp_path, T=3, cex_sigma_mode='heston', cex_heston_scheme='qe_m', cex_heston_substeps=4,
+            cex_heston_kappa=1.0, cex_heston_theta=1e-8, cex_heston_sigma_v=0.001,
+            cex_heston_rho=-0.5, cex_heston_v0=2.25e-8)
+        a = simulate(**params)
+        assert calls == [('qe_m', 4)] * (params['T'] * params['block_time'])
+        b = simulate(**params)
+        assert a['cex_sigma_series'] == b['cex_sigma_series']
+        assert a['lp_pnl_passive'] == b['lp_pnl_passive']

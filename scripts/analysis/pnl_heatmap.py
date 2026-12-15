@@ -1,7 +1,7 @@
 """scripts/analysis/pnl_heatmap.py — Cross-scenario PnL comparison table.
 
 Produces a single heatmap / annotated table showing final hedged PnL
-(mean ± SEM across seeds) for every (model, fee_mode, LP cohort) combination.
+(mean ± sample SD, ddof=1, across seeds) for every combination.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ _COHORT_KEYS = {
     "Passive LP": "lp_pnl_passive",
     "Active LP": "lp_pnl_active",
     "JIT": "jiter_pnl_series",
+    "Arbitrageur": "arb_pnl_cum",
     "Noise Trader": "noise_trader_pnl_cum",
     "Smart Router": "smart_router_pnl_cum",
 }
@@ -49,9 +50,9 @@ def _compact_scenario_label(scenario_label: str) -> str:
     return f"{model}<br>{fee_mode}"
 
 
-def _annotation_text(mu: float, sem: float) -> str:
-    """Format mean and standard error compactly while keeping both visible."""
-    return f"{mu:+.1f}<br>±{sem:.1f}"
+def _annotation_text(mu: float, sd: float) -> str:
+    """Format dispersion, leaving sample SD undefined for fewer than two seeds."""
+    return f"{mu:+.1f}<br>±{sd:.1f}" if np.isfinite(sd) else f"{mu:+.1f}<br>SD n/a"
 
 
 def _annotation_color(value: float, abs_max: float) -> str:
@@ -95,48 +96,62 @@ def pnl_summary_table(
     scenario_labels = list(scenario_results.keys())
     z_vals: List[List[float]] = []
     annotations: List[List[str]] = []
+    sample_meta = []
 
     for cohort in cohorts:
         row_z: List[float] = []
         row_ann: List[str] = []
+        row_meta = []
         key = _COHORT_KEYS[cohort]
         for label in scenario_labels:
             if _is_inactive(cohort, label):
                 row_z.append(float("nan"))
                 row_ann.append("")
+                row_meta.append([0, None])
                 continue
             runs = scenario_results[label]
             vals = final_values(runs, key)
+            if not np.all(np.isfinite(vals)):
+                raise ValueError('PnL replicas must be finite; diagnose missing/invalid runs explicitly')
             if vals.size == 0:
                 row_z.append(float("nan"))
                 row_ann.append("")
+                row_meta.append([0, None])
             else:
-                mu = float(np.mean(vals))
-                sem = float(np.std(vals, ddof=1) / np.sqrt(len(vals))) if len(vals) > 1 else 0.0
+                with np.errstate(over='ignore', invalid='ignore'):
+                    mu = float(np.mean(vals))
+                    sd = float(np.std(vals, ddof=1)) if len(vals) > 1 else float('nan')
+                if not np.isfinite(mu) or (len(vals) > 1 and not np.isfinite(sd)):
+                    raise ValueError('Computed PnL mean/SD must be finite; numerical overflow')
                 row_z.append(mu)
-                row_ann.append(_annotation_text(mu, sem))
+                row_ann.append(_annotation_text(mu, sd))
+                row_meta.append([len(vals), sd if np.isfinite(sd) else None])
         z_vals.append(row_z)
         annotations.append(row_ann)
+        sample_meta.append(row_meta)
 
     z_arr = np.array(z_vals, dtype=float)
     # Symmetric color scale centered at 0
-    abs_max = float(np.nanmax(np.abs(z_arr))) if z_arr.size else 1.0
+    finite = z_arr[np.isfinite(z_arr)]
+    abs_max = float(np.max(np.abs(finite))) if finite.size else 1.0
     abs_max = max(abs_max, 1e-6)
 
     fig = go.Figure(data=go.Heatmap(
       z=z_arr,
       x=scenario_labels,
       y=cohorts,
+      customdata=sample_meta,
       colorscale="RdYlGn",
       zmin=-abs_max,
       zmax=abs_max,
       # remove heatmap text rendering (we’ll replace it with annotations)
       text=None,
       texttemplate=None,
-      hovertemplate="Scenario: %{x}<br>Cohort: %{y}<br>Mean PnL: %{z:.2f}<extra></extra>",
+      hovertemplate=("Scenario: %{x}<br>Cohort: %{y}<br>Mean PnL: %{z:.2f}"
+                     "<br>SD (ddof=1): %{customdata[1]}<br>n: %{customdata[0]}<extra></extra>"),
       colorbar=dict(
-          title=dict(text="Mean hedged PnL<br>(token-1)", font=dict(size=20)),
-          tickfont=dict(size=18),
+          title=dict(text="Mean hedged PnL<br>(token-1)", font=dict(size=22)),
+          tickfont=dict(size=20),
       ),
   ))
 
@@ -148,22 +163,24 @@ def pnl_summary_table(
                 text=str(annotations[i][j]),
                 showarrow=False,
                 textangle=0,
-                font=dict(size=20, color=_annotation_color(z_arr[i, j], abs_max)),
+                font=dict(size=22, color=_annotation_color(z_arr[i, j], abs_max)),
                 xanchor="center", yanchor="middle",
                 align="center",
             )
 
     fig.update_layout(
+        meta=dict(dispersion='SD', ddof=1, estimator='lifetime_final', numeraire='token1',
+                  undefined_sd='n<2', inference='not SEM; not uncertainty of paired differences'),
         template=PLOTLY_TEMPLATE,
-        font=dict(size=22, color="black"),
-        margin=dict(l=145, r=145, t=30, b=120),
+        font=dict(size=24, color="black"),
+        margin=dict(l=160, r=150, t=30, b=120),
     )
     fig.update_xaxes(
         tickangle=0,
-        tickfont=dict(size=18, color="black"),
+        tickfont=dict(size=21, color="black"),
         tickvals=scenario_labels,
         ticktext=[_compact_scenario_label(label) for label in scenario_labels],
         automargin=True,
     )
-    fig.update_yaxes(tickfont=dict(size=22, color="black"), automargin=True)
+    fig.update_yaxes(tickfont=dict(size=24, color="black"), automargin=True)
     return fig

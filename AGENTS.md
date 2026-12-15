@@ -88,6 +88,12 @@ When touching stochastic components:
 - Don’t change defaults in ways that break existing scenarios without a migration note.
 - Don’t remove diagnostics just to make code “cleaner” unless replaced by better ones.
 
+## Evidence-driven planning
+- After new evidence or a review, assess whether it changes the scientific conclusions, priorities or remaining work. Update the active plan and next actions accordingly; do not follow the initial plan mechanically.
+- Add, revise, deprioritize or remove proposed analyses when justified by the evidence, or narrow the intended claims instead. If the plan remains appropriate, retain it and briefly explain why.
+- Document updates follow this substantive reassessment; bookkeeping is not a substitute for deciding what still needs to be done. Keep relevant notes consistent without requiring a particular document or checklist to drive the science.
+- Preserve historical results and distinguish completed work from proposals. Plan changes do not authorize additional simulations or manuscript edits; respect the user's approval boundaries. Do not rerun unchanged tests or simulations solely to update planning notes.
+
 ## Communication format for agent output (when making a PR / patch)
 Provide:
 - **Claim:** what should now be true

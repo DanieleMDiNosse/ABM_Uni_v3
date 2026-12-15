@@ -10,6 +10,7 @@ Provides:
 from __future__ import annotations
 
 import os
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -57,6 +58,7 @@ PAPER_SCALAR_RECORD_KEYS: List[str] = [
     "lp_pnl_active_final",
     "lp_pnl_passive_final",
     "jiter_pnl_final",
+    "arb_pnl_cum_final",
     "noise_trader_pnl_cum_final",
     "smart_router_pnl_cum_final",
     "lp_fee_value_active_final",
@@ -195,6 +197,7 @@ def _paper_scalar_payload(seed: int, out: Dict[str, Any]) -> Dict[str, Any]:
         "lp_pnl_active": _float_or_nan(out.get("lp_pnl_active_final")),
         "lp_pnl_passive": _float_or_nan(out.get("lp_pnl_passive_final")),
         "jiter_pnl_series": _float_or_nan(out.get("jiter_pnl_final")),
+        "arb_pnl_cum": _float_or_nan(out.get("arb_pnl_cum_final")),
         "noise_trader_pnl_cum": _float_or_nan(out.get("noise_trader_pnl_cum_final")),
         "smart_router_pnl_cum": _float_or_nan(out.get("smart_router_pnl_cum_final")),
         "lp_fee_value_active_series": _float_or_nan(out.get("lp_fee_value_active_final")),
@@ -227,6 +230,21 @@ def _write_volatility_artifact(out: Dict[str, Any], artifact_path: Path, skip: i
     )
 
 
+def _validate_indexed_destination(base_params, tmp_root, artifact_dir):
+    if base_params.get('accounting_trace', False):
+        if artifact_dir is None:
+            raise ValueError('accounting_trace requires durable artifact_dir')
+        destination, temporary = Path(artifact_dir).resolve(), Path(tmp_root).resolve()
+        if destination == temporary or temporary in destination.parents:
+            raise ValueError('artifact_dir must be outside the cleaned temporary root')
+    if base_params.get('rng_protocol', 'legacy') == 'indexed_v1':
+        if artifact_dir is None:
+            raise ValueError('indexed_v1 requires durable artifact_dir to preserve RNG receipts')
+        destination, temporary = Path(artifact_dir).resolve(), Path(tmp_root).resolve()
+        if destination == temporary or temporary in destination.parents:
+            raise ValueError('artifact_dir must be outside the cleaned temporary root')
+
+
 def _analysis_worker(
     seed: int,
     *,
@@ -242,6 +260,9 @@ def _analysis_worker(
     _run_module.tqdm = _silent_tqdm  # type: ignore[attr-defined]
 
     params = dict(base_params)
+    _validate_indexed_destination(params, tmp_root, artifact_dir)
+    if params.get('accounting_trace', False) and not 0 <= skip < params['T']:
+        raise ValueError('accounting analysis skip must satisfy 0 <= skip < T')
     params["seed"] = int(seed)
     run_dir = tmp_root / f"seed_{int(seed)}"
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -252,6 +273,35 @@ def _analysis_worker(
     out = _run_module.simulate(**params)
 
     payload: Dict[str, Any] = {"seed": int(seed)}
+    if params.get('accounting_trace', False):
+        from core.artifacts import make_unique_dir
+        assert artifact_dir is not None
+        destination = make_unique_dir(Path(artifact_dir)/'accounting'/f'seed_{int(seed)}')
+        meta = dict(out['accounting'])
+        target = destination/'accounting.json'
+        shutil.copy2(meta['path'], target)
+        meta['path'] = str(target.resolve())
+        from core.accounting import replica_rows, write_replica_csv
+        rows = replica_rows(json.loads(target.read_text()), skip)
+        for row in rows:
+            row.update(fee_mode=params['fee_mode'], rng_protocol=params.get('rng_protocol', 'legacy'))
+        summary_path = destination/'replicas.csv'
+        write_replica_csv(summary_path, rows)
+        meta['summary_path'] = str(summary_path.resolve())
+        payload['accounting_rows'] = rows
+        payload['accounting'] = meta
+    if params.get('rng_protocol', 'legacy') == 'indexed_v1':
+        from core.artifacts import make_unique_dir
+        assert artifact_dir is not None  # established before simulation by the preflight
+        destination = make_unique_dir(Path(artifact_dir)/'rng'/f'seed_{int(seed)}')
+        receipt = dict(out['rng_protocol'])
+        if receipt['trace_path'] is not None:
+            target = destination/'trace.jsonl'
+            shutil.copy2(receipt['trace_path'], target)
+            receipt['trace_path'] = str(target.resolve())
+        receipt['receipt_path'] = str((destination/'receipt.json').resolve())
+        Path(receipt['receipt_path']).write_text(json.dumps(receipt, indent=2, allow_nan=False)+'\n')
+        payload['rng_protocol'] = receipt
     if mode == "paper":
         if artifact_dir is None:
             raise ValueError("artifact_dir is required when mode='paper'.")
@@ -261,6 +311,8 @@ def _analysis_worker(
         payload["artifact_path"] = str(artifact_path)
     else:
         for key in keys:
+            if key in ['rng_protocol', 'accounting'] and key in payload:
+                continue  # preserve durable rewritten paths, never the soon-deleted worker paths
             val = out.get(key)
             if val is None:
                 continue
@@ -351,6 +403,7 @@ def iter_multi_seed(
 
     if tmp_root is None:
         tmp_root = Path(f"/tmp/abm_analysis_{os.getpid()}")
+    _validate_indexed_destination(params, tmp_root, artifact_dir)
     tmp_root.mkdir(parents=True, exist_ok=True)
 
     seeds = [int(seed_base + i * seed_step) for i in range(n_seeds)]
@@ -386,6 +439,7 @@ def run_multi_seed(
     max_workers: int = 4,
     keys: Optional[List[str]] = None,
     tmp_root: Optional[Path] = None,
+    artifact_dir: Optional[Path] = None,
 ) -> List[Dict[str, Any]]:
     """Run ``simulate()`` across seeds and materialize the extracted outputs.
 
@@ -405,6 +459,9 @@ def run_multi_seed(
         Output keys to extract. ``None`` defaults to ``ANALYSIS_KEYS``.
     tmp_root : Path or None
         Temporary root for per-seed scratch folders.
+    artifact_dir : Path or None
+        Durable RNG evidence destination for indexed_v1, outside the cleaned
+        temporary root. Forwarded to iter_multi_seed.
 
     Returns
     -------
@@ -431,6 +488,7 @@ def run_multi_seed(
             max_workers=max_workers,
             keys=keys,
             tmp_root=tmp_root,
+            artifact_dir=artifact_dir,
         )
     )
     results.sort(key=lambda r: int(r.get("seed", 0)))

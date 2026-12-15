@@ -31,6 +31,13 @@
 
 \usepackage[table]{xcolor}
 \definecolor{groupgray}{RGB}{235,235,235} % change to any solid color you like
+\definecolor{revblue}{RGB}{0,0,0} % revision highlight disabled (all black text; set to RGB 0,51,180 to re-enable)
+\newcommand{\rev}[1]{{\color{revblue}#1}}
+\newenvironment{revblock}{\color{revblue}}{}
+\colorlet{revred}{revblue} % retain legacy second-round markup; all revisions use the same blue
+\newcommand{\revnew}[1]{{\color{revred}#1}}
+\newenvironment{revnewblock}{\color{revred}}{}
+\pdfstringdefDisableCommands{\def\rev#1{#1}\def\revnew#1{#1}}
 
 
 % Define a custom environment that behaves like a beamer block
@@ -40,7 +47,7 @@
   title=#1
 }
 \usepackage{authblk}
-\title{Mitigating Adverse Selection in Concentrated Liquidity AMMs with Dynamic Fees: An Agent-Based Model Approach}
+\title{\rev{Dynamic Fees and Adverse Selection in Automated Market Makers: An Agent-Based Model}}
 \author[1]{Daniele Maria Di Nosse\textsuperscript{\dag}}
 \author[1]{Fabrizio Lillo}
 
@@ -56,19 +63,26 @@
 \end{center}
 
 \begin{abstract}
-Automated Market Makers based on concentrated liquidity, such as Uniswap v3, significantly improve capital 
-efficiency but expose Liquidity Providers (LPs) to adverse selection costs, formalized as Loss-Versus-Rebalancing 
-(LVR). While theoretical literature quantifies these costs, the interplay between realistic blockchain 
-microstructure and endogenous pricing mechanisms remains under-explored. This paper develops a granular 
-Agent-Based Model of a Uniswap v3 pool interacting with a stochastic reference market governed by 
-Heston volatility dynamics. The framework incorporates discrete block propagation, mempool latency, and a 
-heterogeneous population of agents, including latency-sensitive arbitrageurs, smart routers, Maximal Extractable Value searchers, and active LPs benchmarked against a frictionless rebalancing strategy. We propose and
-evaluate dynamic fee schedules driven by volatility and order-flow toxicity proxies intended to compensate LPs for
-adverse-selection losses. Our simulations investigate the conditions under which LPs can achieve positive hedged Profit
-and Loss (fees minus LVR). The analysis suggests that dynamic fee adjustments can improve hedged LP profitability mainly
-by increasing fee income in states associated with stale-price risk. Depending on the configuration, these rules may also
-affect realized LVR, but the current aggregate results support compensation for LVR more directly than a reduction of LVR
-itself.
+\begin{revblock}
+Can changing trading fees compensate liquidity providers for stale-price losses without driving traders away?
+We study this question in an agent-based model of a concentrated liquidity automated market maker, coupled to a
+stochastic external market governed by a Heston process. Orders wait for block settlement, traders
+choose between venues, and liquidity providers differ in how actively they manage their positions. We compare constant
+fees with rules responding to price volatility or to the price gap between venues, measuring both liquidity provider profit
+relative to a rebalancing benchmark and the share of price-sensitive traders executed on the pool. Even when uninformed
+demand is insensitive to fees, raising a constant fee above $1$~bp restores positive hedged profit in the presence of active
+liquidity providers only at the cost of sharply reducing smart router participation. By contrast, a price-gap rule shifts
+this trade-off between profitability and participation outward: relative to a constant fee calibrated to the same average
+level ($4.52$~bps) on a separate sample, it delivers both higher mean profit and more than double the smart router
+execution share, without dominating every constant fee. Making uninformed demand sensitive to fees compresses absolute
+profit sharply (by about $68\%$ at the strongest tested sensitivity), while the relative advantage over the calibrated
+constant remains positive across all tested sensitivity levels. Allowing a searcher funded via flash loans to supply
+just-in-time liquidity around the largest pending trade erodes virtually the entire ordinary LP monetary profit premium
+over the matched constant (by about $98\%$ in paired simulations, leaving the monetary gap statistically indistinguishable
+from zero), yet the price-gap rule still retains more than twice the smart router execution share at virtually identical
+ordinary LP profit. Within this model, these results distinguish compensation through fee income from a reduction in
+adverse selection losses and quantify the limits of fee adaptation alone.
+\end{revblock}
 \end{abstract}
 
 % \tableofcontents
@@ -82,20 +96,24 @@ is embedded in the pricing rule rather than in discretionary dealer quotes \cite
 In AMMs like Uniswap, traders swap against pooled assets and pay fees to liquidity providers (LPs) who supply those assets.
 Uniswap v3 introduced concentrated liquidity, enabling LPs
 to allocate capital within specified price ranges to improve fee earnings and capital efficiency \cite{adams2021}. This 
-advancement comes with increased exposure to market risk: if the price moves outside an LP’s range, the position can 
-become effectively inactive and fully converted to one asset. Thus, while concentrated liquidity boosts potential fee 
-revenue, it also exacerbates the impermanent loss risk that can be expressed as the opportunity cost or loss an LP 
-incurs compared to simply holding the assets. A central question is whether the fees earned by providing liquidity 
-are sufficient to compensate for these risks, i.e. whether liquidity provision is profitable net of hedging costs.
+\rev{concentration raises liquidity density at the current price for a given capital endowment: while in range, an LP
+participates more intensively in trades, earning more fees from uninformed flow but also bearing greater losses to
+arbitrage. A distinct risk arises when the price leaves the range: the position becomes inactive, holds a single asset
+and earns no fees until it returns in range or is repositioned. This out-of-range exposure should not be confused
+with the in-range mechanism that raises both fees and loss-versus-rebalancing. A central question is whether fee
+income compensates for stale-quote losses after separating directional market exposure.}
 
+\begin{revblock}
 Recent research \cite{milionis2023} has formalized the notion of LP profitability by introducing the concept of “hedged 
-PnL”, which isolates the profit-and-loss of an LP from the market risk. In particular, the authors in\cite{milionis2023} define the 
-delta-hedged LP return as the difference between the so-called \textit{loss-versus-rebalancing} (LVR) cost and the trading 
-fees earned \cite{milionis2023}. LVR is the loss an LP suffers due to adverse selection: because AMMs execute trades at 
+PnL”, which isolates the profit-and-loss of an LP from the market risk. In particular, the authors in~\cite{milionis2023} define the 
+delta-hedged LP return as trading fees earned minus the so-called \textit{loss-versus-rebalancing} (LVR) cost
+\cite{milionis2023}. LVR is the loss an LP suffers due to adverse selection: because AMMs execute trades at
 stale prices, informed arbitrageurs extract value when prices move, leaving LPs worse off than if they had continuously 
 rebalanced their portfolio at market prices. This adverse-selection interpretation parallels the classical market-making
 literature, where liquidity suppliers require compensation for inventory risk and informed order flow through spreads and
-execution premia \cite{ho1983,avellaneda2008,cartea2015book,gueant2016book}. In effect, LVR measures the gap between the LP's value and the value of a dynamically rebalanced benchmark strategy. This benchmark is distinct from the HODL benchmark used to define impermanent loss. The hedged PnL, given by fees earned minus LVR, measures liquidity-provision economics relative to this rebalancing benchmark after separating directional price exposure; it does not imply that stale-quote adverse-selection losses disappear. We therefore keep three benchmarks conceptually separate: unhedged LP returns, HODL-relative performance or impermanent loss, and rebalancing-relative hedged PnL.
+execution premia \cite{ho1983,avellaneda2008}\rev{, as synthesized in textbook treatments of dealer inventory control and adverse selection \cite[Ch.~10, pp.~244--278]{cartea2015book}, \cite[Ch.~11, pp.~215--255]{gueant2016book}}. In effect, LVR measures the gap between the LP's value and the value of a dynamically rebalanced benchmark strategy. This benchmark is distinct from the buy-and-hold (HODL) benchmark, which retains the initial token quantities and marks them at the contemporaneous external price, used to define impermanent loss. The hedged PnL, given by fees earned minus LVR, measures liquidity-provision economics relative to this rebalancing benchmark after separating directional price exposure; it does not imply that stale-quote adverse-selection losses disappear. We therefore keep three benchmarks conceptually separate: unhedged LP returns, HODL-relative performance or impermanent loss, and rebalancing-relative hedged PnL.
+
+\end{revblock}
 
 The profitability of liquidity provision in concentrated AMMs is not merely a theoretical concern. It has significant 
 practical implications for traders, investors, and protocol designers. Empirical evidence has raised concerns that, for 
@@ -130,37 +148,38 @@ as controlled laboratories is well established in artificial financial-market re
 have been used to study transaction taxes, market microstructure, high-frequency trading, cancellation rules, fragmentation,
 and the propagation of external information \cite{raberto2001,chakraborti2011,westerhoff2006,mannaro2008,pellizzari2009,leal2016,carro2015,mizuta2020}.
 In this paper, we adopt the latter perspective. Our goal is to investigate whether, and in what way, dynamically adjusted fee schedules
-influence the economics of liquidity provision in a Uniswap v3–like AMMs. In this sense, AMM fee adaptation is the DeFi analogue
-of a market-design intervention: changing a transaction cost or spread-like rule and observing how liquidity, routing, arbitrage,
-and welfare-relevant outcomes respond in a heterogeneous-agent system \cite{westerhoff2006,mannaro2008,pellizzari2009,mizuta2020}.
+influence the economics of liquidity provision in \rev{concentrated liquidity AMMs}. In this sense, AMM fee adaptation is the DeFi analogue
+of a market design intervention: changing a transaction cost or spread-like rule and observing how liquidity, routing, arbitrage,
+and welfare-relevant outcomes respond in a system of heterogeneous agents \cite{westerhoff2006,mannaro2008,pellizzari2009,mizuta2020}.
+\rev{Importantly, we do not claim to invent dynamic AMM fees: as reviewed in Section~\ref{subsec:deployed_dynamic_fees}, both recent theoretical studies \cite{baggiani2025optimaldynamicfeesautomated} and deployed protocols (such as Trader Joe's Liquidity Book, Meteora's DLMM, and Algebra's adaptive fee pools) already implement time-varying fee rules. Rather, our contribution is to construct a controlled, bottom-up agent-based laboratory that evaluates stylized dynamic fee controllers alongside a full static fee grid and matched constant fee benchmarks under realistic block settlement, mempool latency, endogenous smart order routing, and strategic liquidity provision.}
 
-
-This paper presents an ABM for a Uniswap v3-style pool that allows agents to interact each other, making decisions based 
-on the state of the pool and a reference market, a Centralized Exchange (CEX). Specifically, the model incorporates:
+\begin{revblock}
+This paper presents an ABM for a Uniswap v3-style pool that allows agents to interact with each other, making decisions based 
+on the state of the pool and a reference market, a Centralized Exchange (CEX). A \emph{smart router} compares a pool quote inclusive of fees and price impact against the external market alternative and routes the whole order to one venue. Its DEX share is the fraction of its executed orders sent to the pool, not a share of total market volume. Specifically, the model incorporates:
 \begin{itemize}[leftmargin=*]
   \item tick-based concentrated liquidity;
-  \item a reference CEX price evolving according to a Heston volatility dynamics with permanent price impact due 
+  \item a reference CEX price evolving according to Heston stochastic volatility dynamics with permanent price impact due 
   to arbitrageurs;
-  \item a mempool-based execution;
-  \item heterogeneous agents: arbitrageurs, noise traders, liquidity providers and Maximal Extractable Value (MEV) searchers;
+  \item mempool-based execution;
+  \item heterogeneous agents: arbitrageurs, noise traders, liquidity providers and searchers pursuing Maximal Extractable Value (MEV), namely profits obtainable through transaction selection, ordering or insertion;
   \item passive and active LPs with budgets, review clocks, and risk management;
-  \item dynamic taker fees driven by volatility or order flow toxicity;
-  \item a rebalancing benchmark for each LP that enforces wealth conservation and allow for a clean hedged-vs-unhedged 
-  PnL decomposition;
+  \item dynamic taker fees driven by volatility or \rev{an opening CEX--DEX price gap proxy};
+  \item a rebalancing benchmark for each LP that enforces wealth conservation and allows for a clean decomposition of hedged versus unhedged PnL;
 \end{itemize}
+\end{revblock}
 
-The primary objective is to understand whether dynamic taker fees can improve liquidity-provision economics by compensating LPs for stale-quote adverse-selection losses, either by increasing fee revenue in high-risk states, reducing realized LVR, or both.
+The primary objective is to understand whether dynamic taker fees can improve liquidity provision economics by compensating LPs for adverse selection on stale quotes, either by increasing fee revenue in high-risk states, reducing realized LVR, or both\rev{, and to identify the boundary conditions under which dynamic rules outperform or underperform static fee benchmarks}.
 
 These findings extend the analytical and empirical AMM literature on predictable loss, LVR, and arbitrage losses by studying
-how adaptive fee rules interact with block-time execution and strategic liquidity provision
-\cite{milionis2023,CARTEA2025105134,fritsch2024}. The simulations deliver three main findings. First, under block-time execution, static fees are insufficient to compensate
-standing LPs for stale-quote adverse selection, especially when liquidity is concentrated. Second, dynamic fees can improve
-hedged LP profitability, but the aggregate decomposition shows that this improvement is primarily due to higher fee income
-rather than necessarily lower cumulative LVR. Rules that react to the contemporaneous gap between the AMM price and the
-external reference price perform better in our experiments than rules based only on recent price volatility. Third, fee
-adaptivity creates an endogenous trade-off: it compensates standing liquidity by widening the fee wedge, but it also
-reduces smart-router DEX share and, when very short-lived liquidity provision is allowed, can redirect part of the enlarged
-fee pool toward latency-sensitive liquidity providers.
+how adaptive fee rules interact with block settlement and strategic liquidity provision
+\cite{milionis2023,CARTEA2025105134,fritsch2024}. \rev{Conditional on our Heston specification, our paired experiments deliver four main findings:}
+\begin{enumerate}[leftmargin=*]
+  \item \rev{\textbf{Static fee trade-off:} Under inelastic noise flow, a constant $1$~bp fee fails to compensate ordinary LPs when active liquidity providers are present, whereas $5$--$15$~bps restores positive hedged PnL only by compressing smart router participation (the passive-only specification is already modestly profitable at $1$~bp).}
+  \item \rev{\textbf{Price-gap advantage over matched constants:} Relative to its constant $4.52$~bps control calibrated on a separate sample, the price-gap rule improves both mean hedged PnL ($+24.1\pm 20.1$ token~1, MCSE $6.3$, positive in $9/10$ seeds) and smart router DEX share ($+14.6$~percentage points, $10/10$ seeds), without dominating every static fee or isolating a pure timing effect at equal evaluation mean fees.}
+  \item \rev{\textbf{Sensitivity to elastic noise demand:} Making noise trader participation sensitive to fees compresses absolute PnL by up to $68\%$, yet the price-gap advantage over the calibrated constant remains positive at all three studied sensitivity levels (including $10/10$ seeds at the strongest sensitivity).}
+  \item \rev{\textbf{Erosion under JIT entry:} Paired JIT entry erodes virtually the entire ordinary LP monetary PnL premium over the matched constant (from $+24.1$ to $+0.4\pm 13.7$ token~1, a $98.3\%$ descriptive erosion), while the price-gap rule still preserves more than double the smart router execution share ($27.8\%$ versus $13.1\%$) at virtually identical ordinary LP PnL ($+86.3$ versus $+85.9$).}
+\end{enumerate}
+\rev{The contribution of the paper is this quantified assessment of profitability and participation across explicit benchmarks, rather than the discovery that stale quotes expose LPs to arbitrage losses or that fees can compensate those losses.}
 
 The paper is organized as follows. Section \ref{sec:literature_review} provides a brief literature review on liquidity provision in AMMs, with particular attention to LP profitability, adverse selection, and dynamic fee mechanisms. Section \ref{sec:model} presents the agent-based model, describing the Uniswap v3 market mechanism, the reference market, the LP PnL accounting framework, the agent population, and the dynamic fee schedules considered in the analysis. Section \ref{sec:results} reports the main simulation results, including the microstructure diagnostics and the comparison across fee policies and model specifications. Finally, Section 5 concludes and discusses possible directions for future research.
 
@@ -169,9 +188,26 @@ The paper is organized as follows. Section \ref{sec:literature_review} provides 
 This section reviews the main strands of literature relevant to our research question. We first discuss analytical contributions that formalize LP profitability and adverse selection in AMMs, then summarize the empirical evidence on realized LP performance, and then examine simulation-based and agent-based approaches for AMMs. We then add a broader perspective on ABMs as tools for market-design and policy analysis \cite{raberto2001,chakraborti2011,mizuta2020}. We conclude with a brief overview of academic and deployed dynamic fee mechanisms, since these designs provide useful guidance for the fee rules analyzed in our model.
 
 \subsection{Analytical and Theoretical Approaches}
-The foundational models of AMMs and liquidity provider returns have benefited from insights in financial economics. A seminal theoretical contribution is the Black-Scholes-style model for AMM liquidity proposed by Milionis et al. (2023), which explicitly quantifies LP returns and the LVR cost in continuous time \cite{milionis2023}. By modeling the AMM as replicating a continuously rebalanced portfolio, they derive closed-form expressions for LVR under diffusion assumptions. Their model shows that an LP's position can be viewed analogously to writing options: the LP continuously ``sells low and buys high'' when prices move, akin to being short volatility. This explains why, even after hedging out directional price risk, LPs face a systematic shortfall (LVR). The analytical result $\text{Hedged PnL} = 	\text{Fees} - \text{LVR}$ summarizes how fees must overcome LVR for an LP to profit \cite{milionis2023}.
+\begin{revblock}
+The foundational models of AMMs and liquidity provider returns have benefited from insights in financial economics. A seminal theoretical contribution is the Black-Scholes-style model for AMM liquidity proposed by Milionis et al. (2023), which explicitly quantifies LP returns and the LVR cost in continuous time \cite{milionis2023}. By modeling the AMM as replicating a continuously rebalanced portfolio, they derive closed-form expressions for LVR under diffusion assumptions. Their model shows that an LP's position can be viewed analogously to writing options: the stale pool sells below and buys above the contemporaneous external price, akin to being short volatility. This comparison is not with the LP's entry price: relative to entry, the pool sells the appreciating asset and buys the depreciating one, whereas the rebalancing hedge takes the opposite trades. This explains why, even after hedging out directional price risk, LPs face a systematic shortfall (LVR). The analytical result $\text{Hedged PnL} = 	\text{Fees} - \text{LVR}$ summarizes how fees must overcome LVR for an LP to profit \cite{milionis2023}.
 
-This framing connects AMM liquidity provision to the broader market-making literature, where spreads and execution policies compensate dealers for inventory risk, asymmetric information, and adverse selection \cite{ho1983,avellaneda2008,cartea2015book,gueant2016book}. Cartea, Drissi, and Monga study AMM execution, speculation, predictable loss, and optimal liquidity provision, providing a direct bridge between DeFi mechanisms and continuous-time market-making models \cite{CARTEA2025105134}. Their work ties into the idea of setting optimal trading fees to balance trade frequency and arbitrage loss: higher fees protect LPs from being picked off by arbitrage (reducing LVR), but too high fees reduce volume and fee income. More generally, equilibrium and stochastic-control formulations reinforce the same trade-off: without an appropriate fee or execution design, liquidity-provider returns tend to be squeezed by informed trading and arbitrage in volatile markets.
+\end{revblock}
+
+This framing connects AMM liquidity provision to the broader market-making literature, where spreads and
+execution policies compensate dealers for inventory risk, asymmetric information, and adverse selection
+\cite{ho1983,avellaneda2008}\rev{, with comprehensive textbook derivations in \cite[Ch.~10, pp.~244--278]{cartea2015book} and \cite[Ch.~11, pp.~215--255]{gueant2016book}}. Recent work on market making with fads, informed,
+and uninformed traders further shows that temporary mispricing and trader composition can generate asymmetric
+optimal quotes and wider spreads when order flow becomes more toxic \cite{barucci2026marketmakingfadsinformed}.
+Cartea, Drissi, and Monga study AMM execution, speculation, predictable loss, and optimal liquidity provision,
+providing a direct bridge between DeFi mechanisms and continuous-time market-making models \cite{CARTEA2025105134}.
+Relatedly, Aqsha, Bergault, and S{\'a}nchez-Betancourt model AMM design as a leader--follower stochastic game in
+which the venue chooses a reward contract for strategic LPs, highlighting that LP participation depends on whether
+additional liquidity attracts sufficient noise order flow \cite{aqsha2026equilibriumreward}. These contributions
+tie into the idea of setting optimal trading fees or rewards to balance trade frequency, LP participation, and
+arbitrage loss: higher compensation can protect LPs from being picked off by arbitrage, but excessive transaction
+costs can reduce volume and fee income. More generally, equilibrium and stochastic-control formulations reinforce
+the same trade-off: without an appropriate fee or execution design, liquidity-provider returns tend to be squeezed
+by informed trading and arbitrage in volatile markets.
 
 A distinct line of theoretical inquiry addresses strategies for mitigating impermanent loss. Some works explore hedging impermanent loss using financial derivatives or alternative mechanisms. For example, Maire and Wunsch \cite{maire2024} propose a market-neutral liquidity provision strategy where the LP simultaneously holds an appropriate portfolio of futures/options to offset AMM exposure. While this approach can eliminate directional risk and LVR, they find it requires substantial extra capital and its efficacy depends on market conditions. Another idea is to redesign the AMM mechanism itself; Canidio and Fritsch examine batched trading/auctions as a protocol design to reduce LVR and sandwich attack risks, thereby improving LP outcomes \cite{canidio2025}. These analytical studies contribute to a broader understanding that LP profitability is fundamentally tied to market microstructure – the timing of price updates, arbitrage speed, fee levels, and volatility all determine whether fees outweigh the inherent losses from providing liquidity.
 
@@ -292,22 +328,19 @@ through prices, routing, liquidity provision, and arbitrage \cite{mizuta2020}.
 \subsection{Dynamic fees in deployed AMMs}
 \label{subsec:deployed_dynamic_fees}
 
-Academic work on AMM fee choice emphasizes that the fee is not merely a revenue parameter but a control variable that trades off volume against adverse selection and arbitrage losses \cite{milionis2023,CARTEA2025105134}. Deployed protocols implement this idea through simpler, bounded controllers based on imbalance, volatility, or activity proxies.
+Academic work on AMM fee choice emphasizes that the fee is not merely a revenue parameter but a control variable that trades off volume against adverse selection and arbitrage losses \cite{milionis2023,CARTEA2025105134}. Recent stochastic-control work derives optimal dynamic buy and sell fees for AMMs in a finite-reserve model, showing how directional fee schedules can be linked explicitly to inventory, order-arrival intensities, and the external reference price \cite{baggiani2025optimaldynamicfeesautomated}. \rev{Deployed protocols for volatile pairs implement related ideas through simpler, bounded controllers based on volatility, price-move, or activity proxies.}
 
-Beyond academic proposals, several large AMM families already deploy fee schedules that adapt endogenously to risk or imbalance conditions. These implementations are useful reference points because they reveal which signals are considered sufficiently robust to run ``on-chain'' and which functional forms are preferred to keep fees bounded, smooth, and hard to game.
+\rev{Beyond academic proposals, several deployed concentrated-liquidity and bin-based AMM families already adjust fee schedules endogenously in response to market conditions. Because our study focuses on volatile asset pairs (such as ETH/USD) rather than pegged stablecoin pools, the most relevant deployed designs are those built around price movement and concentrated liquidity rather than peg-imbalance invariants.}
 
-A first design pattern is off-peg / imbalance-based fees, common in stable-asset designs. The basic idea is that, for assets that should trade close to a target relative price, the pool's reserve composition is itself an informative risk signal. When the pool is close to its target balance, trades are likely to be ordinary liquidity-taking flow and can be charged a low baseline fee. When trades push the pool away from balance---for example, leaving it with too much of one asset and too little of the other---the pool is effectively absorbing inventory and de-peg risk. The fee is therefore increased to discourage trades that further worsen the imbalance and to compensate LPs for taking the other side of stressed flow. In Curve's Stableswap-NG, this idea is implemented with a compact balance metric
-$K(x,y)=\frac{4xy}{(x+y)^2}\in(0,1]$, where $x$ and $y$ denote normalized reserves and $K=1$ at perfect balance ($x=y$). As the pool becomes more imbalanced, $K$ falls below one and the dynamic fee rises through a rational function that equals the baseline fee at the peg and approaches a capped multiple of it as imbalance grows \cite{curve_stableswap_ng}. Curve v2 (CryptoSwap) implements a closely related idea: the fee interpolates between a ``mid'' fee (near balance) and an ``out-of-range'' fee (far from balance) through a smooth imbalance coefficient, often expressed via a geometric-vs-arithmetic-mean ratio and a reduction factor that shrinks under imbalance \cite{curve_cryptoswap_whitepaper}. For modeling purposes, both mechanisms can be read as: measure how far the pool state is from its target composition with a scalar statistic, then map that statistic monotonically into a higher effective fee, with a hard ceiling.
+\rev{A first pattern} is activity/volatility-accumulator fees, prevalent in ``bin'' AMMs. Trader Joe's Liquidity Book computes fees as the sum of a base term proportional to the bin step and a quadratic variable term driven by a volatility accumulator that grows when swaps traverse bins and decays when activity slows \cite{lfj_fees}. Meteora's DLMM follows the same blueprint (base plus a capped quadratic variable component) with explicit scaling constants and a maximum fee rate \cite{meteora_dlmm_docs}. Conceptually, these designs make fees respond quickly to short-lived bursts of \rev{price movement and frequent bin crossings}, while ensuring mean reversion through time-decay.
 
-A second pattern is activity/volatility-accumulator fees, prevalent in ``bin'' AMMs. Trader Joe's Liquidity Book computes fees as the sum of a base term proportional to the bin step and a quadratic variable term driven by a volatility accumulator that grows when swaps traverse bins and decays when activity slows \cite{lfj_fees}. Meteora's DLMM follows the same blueprint (base plus a capped quadratic variable component) with explicit scaling constants and a maximum fee rate \cite{meteora_dlmm_docs}. Conceptually, these designs make fees respond quickly to short-lived bursts of toxicity (rapid price moves and frequent bin crossings), while ensuring mean reversion through time-decay.
+\rev{A second pattern appears in concentrated-liquidity designs that remain close to the Uniswap v3 tick-range paradigm.} Algebra's adaptive fee combines (i) a volatility premium computed as a sum of sigmoid responses of a tick-based volatility estimator and (ii) a ``volume-per-liquidity'' regulator, then clamps the result between minimum and maximum fees \cite{algebra_adaptive_fee_docs,algebra_tech_paper}. The practical takeaway is that smooth saturating functions (sigmoids) are used to avoid fee flicker, while multiplicative regulators incorporate local market conditions (how much flow is being processed per unit of liquidity).
 
-A third pattern appears in concentrated-liquidity designs that remain close to the Uniswap v3 paradigm. Algebra's adaptive fee combines (i) a volatility premium computed as a sum of sigmoid responses of a tick-based volatility estimator and (ii) a ``volume-per-liquidity'' regulator, then clamps the result between minimum and maximum fees \cite{algebra_adaptive_fee_docs,algebra_tech_paper}. The practical takeaway is that smooth saturating functions (sigmoids) are used to avoid fee flicker, while multiplicative regulators incorporate local market conditions (how much flow is being processed per unit of liquidity).
-
-Overall, deployed protocols converge on three robust implementation choices: (i) a low-dimensional risk signal (imbalance, volatility proxy, bin-crossing intensity), (ii) a monotone mapping that increases fees in stressed regimes (often convex/quadratic or saturating), and (iii) explicit caps and decay to stabilize dynamics. These motifs directly motivate the simplified controllers we test in Section \ref{subsec:fees}, where fees are updated on a block clock using volatility- and toxicity-proxy signals.
+Overall, deployed \rev{volatile-pair} protocols converge on three robust implementation choices: (i) a low-dimensional risk signal (\rev{volatility proxy, bin-crossing intensity, or price-gap proxy}), (ii) a monotone mapping that increases fees in stressed regimes (often convex/quadratic or saturating), and (iii) explicit caps and decay to stabilize dynamics. \rev{At the same time, standard taker-fee controllers do not by themselves discriminate between standing liquidity and atomic Just-In-Time (JIT) liquidity; addressing JIT extraction typically requires complementary execution-layer or fee-accounting rules (such as minimum holding-period locks, time-weighted fee attribution, or withdrawal penalties), a distinction that our Model~2 counterfactuals test directly. These motifs motivate the simplified controllers we test in Section \ref{subsec:fees}, where fees are updated on a block clock using volatility and opening price-gap signals.}
 
 
 \section{Model}
-In this section, we describe the dynamics of the model. We begin by outlining the mechanics of Uniswap v3, followed by a description of how the reference (CEX) market is modeled and how the different cohorts of agents behave. We then introduce three simple dynamic fee schedules: one that adjusts fees in response to CEX or DEX price volatility and one based on a proxy for order-flow toxicity (measured by how much the AMM price is stale during the coupled CEX-DEX dynamics). Finally, we explain how liquidity providers’ PnL is calculated and provide key details of the simulation framework.
+In this section, we describe the dynamics of the model. We begin by outlining the mechanics of Uniswap v3, followed by a description of how the reference (CEX) market is modeled and how the different cohorts of agents behave. \rev{We then introduce the fee schedules evaluated in our experiments: static fee benchmarks, two realized-volatility controllers (driven by validated DEX prices or by CEX prices), and an opening CEX--DEX price-gap controller designed as a proxy for stale-quote arbitrage pressure.} Finally, we explain how liquidity providers’ PnL is calculated and provide key details of the simulation framework.
 \label{sec:model}
 
 \subsection{Uniswap v3 Market Mechanism}
@@ -319,8 +352,8 @@ the liquidity taker (LT) must pay a fee $f_t$ to the LPs. We intentionally put t
 \subsubsection{Discrete price grid, ticks, and square-root price}
 
 Uniswap v3 discretises the price axis into ticks indexed by integers $i \in \mathbb{Z}$.
-For simplicity we assume tick spacing $\Delta i = 1$
-\footnote{Tick spacing is fixed by the pool contract; e.g., for USDC--WETH at 0.05\% the tick spacing is 10.}.
+\rev{In the Uniswap v3 protocol specification \cite{adams2021}, the geometric tick base is fixed at $\gamma = 1.0001$ (so that one tick step corresponds to a $1$~bp relative price increment), while each fee tier enforces an integer tick spacing $\Delta i \ge 1$ that restricts which ticks can serve as range boundaries. For modeling simplicity we normalize the grid to unit tick spacing $\Delta i = 1$
+\footnote{\rev{In deployed Uniswap v3 contracts, tick spacing is fixed by the pool's fee tier (e.g., $\Delta i = 10$ for $0.05\%$ pools and $\Delta i = 60$ for $0.30\%$ pools), whereas the base $\gamma = 1.0001$ is a protocol constant across all pools.}}.}
 The price associated with tick $i$ is
 \begin{equation}
   p(i) = \gamma^{i}, \qquad \gamma = 1.0001,
@@ -410,53 +443,45 @@ Starting from $(s_t, i_t, L_t)$, the protocol:
 
 This mechanism implies that the swap's price impact is generally piecewise, determined by the sequence of ticks crossed and the corresponding liquidity profile $L$ along the path. Fees are accrued separately within each traversed tick interval and allocated to the LPs whose positions are active over that interval, proportional to their provided liquidity.
 
-\subsubsection{Mempool}
+\begin{revblock}
+\paragraph{Architectural scope of time-varying fees in Uniswap v3 vs.\ v4.}
+In the deployed Uniswap v3 core contracts \cite{adams2021}, the taker fee tier of a given pool is immutable once deployed (e.g., $1$, $5$, $30$, or $100$~bps); governance can enable new fee tiers, and liquidity or order flow can migrate across pools of different tiers, but a single unmodified v3 pool contract does not update $f_t$ continuously block by block. Our specification of a block-updated taker fee $f_t$ inside a concentrated-liquidity tick engine should therefore be understood as a protocol-design counterfactual that holds the Uniswap v3 concentrated-liquidity accounting fixed while endowing the pool with a block-level fee controller---mirroring the architecture implemented in Algebra-style adaptive-fee pools \cite{algebra_adaptive_fee_docs,algebra_tech_paper} and enabled natively by dynamic-fee hooks in Uniswap v4. In Section~\ref{subsec:revision_experiments} we also evaluate the discrete static fee grid ($1, 5, 10, 15, 30, 100$~bps) corresponding to fixed-tier concentrated-liquidity pools.
+
+\subsubsection{Agent Roadmap, Intents, and Mempool Execution}
 \label{subsubsec:mempool}
+
+Before detailing the block execution timeline, we briefly preview the five agent classes that interact in the model (described in full in Section~\ref{sec:agents}). A \emph{flash loan} supplies principal that must be borrowed and repaid, with a proportional financing fee, within one atomic transaction; failure to repay reverts the transaction. It represents capital-unconstrained atomic financing here, not free capital:
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{Priority arbitrageur:} an arbitrageur funded via flash loans who monitors the discrepancy between the AMM price $P_t^{\mathrm{DEX}}$ and the external reference price $m_t$ and trades at the top of the block replay whenever the gap exceeds the combined taker fee and flash loan wedge;
+  \item \textbf{Smart router:} a price-sensitive liquidity taker who compares the AMM quote (net of $f_t$ and price impact) against CEX execution at $m_t$ and routes flow to whichever venue offers better execution;
+  \item \textbf{Noise trader:} an uninformed or urgency-driven liquidity taker who submits swaps directly to the AMM subject to a slippage tolerance (and, in our sensitivity experiments, an arrival intensity sensitive to fees);
+  \item \textbf{Standing liquidity providers (passive and active LPs):} cash-budgeted agents who mint and burn concentrated liquidity ranges over multi-block horizons, with passive LPs posting wide static intervals and active LPs dynamically adjusting narrow ranges with recentering and take-profit/stop-loss rules;
+  \item \textbf{Just-In-Time (JIT) searcher (the \emph{Jiter}):} an MEV searcher (active in Model~2) who wraps the single largest pending non-arbitrage swap in the block with an atomic single-tick mint--swap--burn bundle funded via a flash loan.
+\end{enumerate}
 
 The simulation evolves in discrete blocks indexed by $t=1,\dots,T$, mirroring the
 block-based execution model of Ethereum-like chains. Each block is subdivided into
-$B\ge 1$ micro-steps (treated as seconds) indexed by $\tau=1,\dots,B$. Hence, $B$ represents the block time measured in units of a micro-step. 
-% In the implementation, we set $\tau=\texttt{block\_time}$ and
-% occasionally denote $B\coloneqq \tau$ for notational convenience.
+$B\ge 1$ micro-steps (treated as seconds) indexed by $\tau=1,\dots,B$. Hence, $B$ represents the block time measured in seconds ($1$~micro-step $= 1$~s).
 
-
-At the end of block $t$, the simulator records a validated on-chain snapshot
-\[
-  S_t \;=\; \bigl(P_t^{\mathrm{DEX}},\, L_t,\, m_t\bigr),
-\]
-where $P_t^{\mathrm{DEX}}$ is the AMM price, $L_t$ is the active liquidity state, and
-$m_t$ is the external CEX mid-price. At the beginning of block $t+1$, the protocol first observes the last validated snapshot $S_t$ and updates any dynamic fee using only information available at this block open. The resulting fee is then the taker fee applied to swaps executed in block $t+1$. All agents observe this block-open state and fee before conditioning their decisions on it.
-This captures (i) confirmation latency—agents react to the last confirmed on-chain
-state—and (ii) a common reference for evaluating slippage, basis, and range placement
-within the block.
-
-
-During the micro-steps, the external reference price continues to
-evolve (in our baseline, via a Heston stochastic-volatility specification; see
-Section \ref{subsec:cex}), while the observable on-chain state remains frozen
-at $S_{t}$ from the agents' perspective. Agents therefore submit actions using
-information that becomes stale by the time it is executed, consistent with
-blockchain-style batch settlement.
-
-
-All intents generated over the $B$ micro-steps are appended to a pending mempool and
-are not executed immediately. In parallel, an arbitrage intent is constructed
-to exploit the price discrepancy implied by the frozen on-chain snapshot and the
-reference  at the beginning of the block. At the block boundary, the simulator executes the block via
-a mempool replay:
+An \emph{intent} is a proposed DEX action awaiting execution: a queued swap or a standing-LP mint, burn or recenter instruction. It is not a completed trade. Trader arrivals occur during the within-block micro-steps, whereas standing-LP action targets are scheduled once per block subject to review-clock eligibility. Smart orders routed to the external market execute immediately during intake rather than entering the DEX queue. Each block $t$ proceeds through the following six-stage sequence:
 \begin{enumerate}[leftmargin=*]
-  \item Collect all intents accumulated during block $t$.
-  \item Randomly shuffle the mempool to represent stochastic transaction ordering (i.e. there is no auction for block space and block position).
-  \item Execute the arbitrage intent with priority (to approximate MEV-style
-        ordering advantages), then execute the remaining intents sequentially against
-        the live AMM state.
-  \item Record the resulting state as the next validated snapshot $S_t$.
+  \item \textbf{Block-open snapshot and causal fee update:} At the end of block $t-1$, the simulator records the validated on-chain snapshot
+  \[
+    S_{t-1} \;=\; \bigl(P_{t-1}^{\mathrm{DEX}},\, L_{t-1},\, m_{t-1}\bigr),
+  \]
+  where $P_{t-1}^{\mathrm{DEX}}$ is the AMM marginal price, $L_{t-1}$ is the active liquidity state, and $m_{t-1}$ is the external CEX mid-price. At the opening of block $t$, the fee controller observes only the confirmed snapshot $S_{t-1}$ (and lagged signal states) and commits the taker fee $f_t$ that will apply to all AMM swaps executed in block $t$.
+  \item \textbf{Intra-block CEX evolution and intent generation ($\tau=1,\dots,B$):} Across the $B$ micro-steps of block $t$, the reference price $m_{t,\tau}$ evolves according to the Heston dynamics in Section~\ref{subsec:cex}, while the observable on-chain pool state remains frozen at $S_{t-1}$. Trader arrivals are sampled each second: eligible DEX swaps are queued, while smart orders selecting the external market execute immediately and can change its reference price. Standing-LP targets are sampled once per block and applied to eligible agents and positions, as specified below.
+  \item \textbf{Pre-replay opening gap and priority arbitrage construction:} At the block boundary (after micro-step $B$, when the pre-replay CEX price $m_t^{\mathrm{open}}$ is realized while the AMM price is still $P_t^{\mathrm{open}} = P_{t-1}^{\mathrm{DEX}}$), the priority arbitrageur evaluates the opening price gap and constructs an optimal arbitrage swap if the discrepancy lies outside the no-arbitrage band implied by $f_t$ and $\phi_{\mathrm{flash}}$.
+  \item \textbf{Top-of-block arbitrage execution:} The arbitrage intent (if profitable) is executed first against the live AMM state, capturing top-of-block priority ordering \cite{flashboys} and inducing permanent CEX price impact as it unwinds on the reference market.
+  \item \textbf{Mempool shuffle and optional JIT wrapping:} All non-arbitrage intents accumulated during the $B$ micro-steps are randomly shuffled using a uniform permutation to represent non-priority transaction ordering. When the JIT searcher is enabled ($p_{\mathrm{JIT}}>0$), it inspects the pending non-arbitrage swaps in the mempool, selects the single swap with the largest token-1 input notional (breaking any exact ties deterministically by arrival order), and, if its predicted net round-trip profit, including principal inventory change, fees and flash-financing cost, is positive, wraps that target swap atomically as $\text{JIT mint} \to \text{target swap} \to \text{JIT burn}$ when the target swap is reached in the replay sequence. Thus, top-of-block priority belongs to the arbitrageur, whereas the Jiter operates as an atomic back-run/sandwich-style liquidity wrapper around the largest user swap rather than competing with the arbitrageur for the initial stale-quote correction.
+  \item \textbf{Sequential replay and end-of-block accounting:} The shuffled mempool intents are executed sequentially against the live AMM state, updating ticks, active liquidity, fee accumulators, and CEX price impact. Once all intents have been processed, the simulator marks LP positions and self-financing rebalancing benchmarks to the end-of-block CEX price $m_t$ and records the new validated snapshot $S_t$.
 \end{enumerate}
 This mechanism decouples stochastic order arrival from on-chain ordering while keeping
-per-block targets interpretable and directly controllable through $\lambda_e$, and it
+arrival rates interpretable and directly controllable, and it
 captures the key latency feature of blockchain systems: agents act on confirmed
-information, yet execution occurs later under uncertain ordering, with arbitrageurs
-enjoying systematic priority. This design abstracts from the full block-building market, but preserves the market-design feature that latency and priority ordering can materially affect volatility, arbitrage, and liquidity provision, as emphasized in both MEV studies and artificial-market analyses of high-frequency trading and cancellation rules \cite{flashboys,leal2016,gao2024,yagi2020}.
+information, yet execution occurs at the block boundary under uncertain ordering, with arbitrageurs
+enjoying systematic top-of-block priority \cite{flashboys,leal2016,gao2024,yagi2020}.
+\end{revblock}
 
 \subsection{Reference Market (CEX)}
 \label{subsec:cex}
@@ -466,7 +491,7 @@ and a coupling with the DEX due to the price impact induced by arbitrageurs.
 We denote by $m_t$ the mid-price at the end of block $t$. The CEX is used for:
 \begin{itemize}[leftmargin=*]
   \item defining the arbitrage band against the DEX;
-  % \item pricing smart-router best-execution decisions;
+  \item \rev{pricing smart-router best-execution decisions;}
   \item marking LP wealth and fees to market;
   \item implementing the rebalancing benchmark associated with the Loss-Versus-Rebalancing (LVR).
 \end{itemize}
@@ -479,7 +504,7 @@ geometric Brownian motion (GBM) with constant or deterministically shifting vola
 this regime follows a mean-reverting stochastic process.
 
 The evolution of the reference market price $m_t$ and its variance $v_t$ is governed by the following system of stochastic 
-differential equations (SDEs):
+differential equations (SDEs)\rev{, where time $t$ is measured in micro-steps of one second ($dt = 1$~s per micro-step)}:
 
 \begin{align}
     d \ln m_t &= \left(\mu - \frac{1}{2}v_t\right)dt + \sqrt{v_t} dW_t^{(1)}, \\
@@ -487,22 +512,22 @@ differential equations (SDEs):
     \label{eq:heston_dynamics}
 \end{align}
 
-where $W_t^{(1)}$ and $W_t^{(2)}$ are standard Brownian motions with correlation $\rho$, i.e., $\mathbb{E}[dW_t^{(1)} dW_t^{(2)}] = \rho dt$. The parameters are defined as follows:
+where $W_t^{(1)}$ and $W_t^{(2)}$ are standard Brownian motions with correlation $\rho$, i.e., $\mathbb{E}[dW_t^{(1)} dW_t^{(2)}] = \rho dt$. The parameters \rev{(all expressed on a per-second / per-micro-step basis in Table~\ref{tab:common_params})} are defined as follows:
 \begin{itemize}
-    \item $\mu$: The drift of the log-price process.
-    \item $\theta$: The long-run average variance.
-    \item $\kappa$: The rate of mean reversion, determining how quickly $v_t$ returns to $\theta$.
-    \item $\sigma_v$: The volatility of volatility (vol-of-vol).
-    \item $\rho$: The correlation parameter. A negative $\rho$ induces the leverage effect, where price drops are associated with increases in volatility.
+    \item $\mu$: The drift of the log-price process \rev{per second ($\mu = 0$, neutral zero-drift assumption)}.
+    \item $\theta$: The long-run average variance \rev{per second ($\theta = 5.7348\times 10^{-9}\text{ s}^{-1}$, corresponding to $\sqrt{\theta}=7.57\times 10^{-5}\text{ s}^{-1/2}$, or approximately $42.5\%$ annualized volatility on a $24/7$ crypto calendar)}.
+    \item $\kappa$: The rate of mean reversion \rev{per second ($\kappa = 8.8600\times 10^{-4}\text{ s}^{-1}$, corresponding to a conditional-variance half-life of roughly $782$~s, or $13.0$~minutes)}.
+    \item $\sigma_v$: The volatility of \rev{variance ($\sigma_v = 3.0394\times 10^{-6}\text{ s}^{-1}$)}.
+    \item $\rho$: The correlation parameter \rev{($\rho = 0$ assumed throughout; a negative $\rho$ would induce the leverage effect, where price drops coincide with variance increases)}.
 \end{itemize}
-The long-run variance has been calibrated using data from Binance regarding the ETH/USD pair, between the 1 January 2023 and 31 December 2023.
+\rev{Throughout all simulation experiments, we adopt a data-informed Heston parameterization anchored to Binance Spot ETH/USDT $1$-second candles over 2023 ($31{,}527{,}229$ observations; January--September training sample, October--December holdout), using $5$-second log returns aggregated into non-overlapping $300$-second realized variance windows. The long-run variance level $\theta$ equals the training mean realized variance and $\kappa$ is estimated from the decay of lag-$h$ autocovariances up to one hour, while the volatility of variance $\sigma_v$ is explicitly capped so that the Feller condition holds with $2\kappa\theta/\sigma_v^2 = 1.10 > 1$ (with $v_0 = \theta$, $\mu = 0$, and $\rho = 0$ imposed as neutral assumptions because variance moments alone do not identify $\rho$). Because unconstrained empirical moments yield $2\kappa\theta/\sigma_v^2 \approx 0.095 < 1$, imposing the Feller margin $1.10$ is a deliberate modeling constraint that keeps the continuous CIR variance strictly positive at the cost of attenuating empirical variance intermittency (relative autocovariance RMSE is $91.1\%$ in training and $86.6\%$ out of sample, even though the holdout mean variance lies within $3.5\%$ of $\theta$). We therefore treat this parameterization as a data-informed stochastic volatility scenario rather than an unconstrained second-moment empirical fit of ETH volatility. In discrete time, reference market paths are integrated with Andersen's Quadratic Exponential martingale-corrected scheme (QE-M) at $128$ substeps per second ($\Delta t = 1/128$~s), verified across six conditional moment and martingale diagnostics over $32{,}768$ paths. We have not compared the economic results with a two-state volatility model, so Heston remains a maintained stochastic volatility specification rather than a demonstrated necessary ingredient.}
 
 \subsubsection{Market Impact}
 \label{subsubsec:impact}
 Trades performed on the CEX are assumed to have zero costs but permanent price impact on the CEX price.
 Let $\Delta a_\tau$ denote the net signed volume in token 0/token 1 executed on the CEX during microstep $\tau$. Empirically, 
 large trades tend to move prices in a concave way, consistent with the square-root law observed in market-impact 
-studies \cite{PhysRevX.1.021006,Maitrier03042026}, Inspired by these findings, the impact function is specified as
+studies \cite{PhysRevX.1.021006,Maitrier03042026}. Inspired by these findings, the impact function is specified as
 \begin{equation}
   \mathrm{Impact}_\tau =
   \eta_{\text{imp}} \cdot \mathrm{sign}(\Delta a_\tau)\,\sqrt{\bigl|\Delta a_\tau\bigr|},
@@ -510,7 +535,7 @@ studies \cite{PhysRevX.1.021006,Maitrier03042026}, Inspired by these findings, t
 \end{equation}
 with $\eta_{\text{imp}}>0$ and $\xi \geq 0$.
 From the point of view of the arbitrageur, this ensures that large trades move the CEX against the arbitrageur, 
-providing a natural feedback that reduces future mispricing.
+providing a natural feedback that reduces future mispricing. \rev{Section~\ref{subsubsec:a07_a08_a09} compares impact scales $1$ and $0$ in a paired ablation across all external-impact channels. Switching impact off retains the exogenous Heston diffusion; this tests dependence on impact feedback within the studied design, not robustness to an untested four-level impact grid.}
 
 \subsection{LVR and PnL Accounting}
 \label{sec:lvr}
@@ -529,10 +554,7 @@ to a theoretical rebalancing strategy. This benchmark strategy is defined by two
     \item Inventory Matching: At every instant $t$, the rebalancing strategy holds the exact same quantity of the risky asset (token 0), denoted by $x_t$, as the actual LP position in the AMM.
     \item Frictionless Execution: Whenever the inventory $x_t$ changes (due to trading activity in the pool), the rebalancing strategy executes the corresponding trade at the fresh, external reference market price $m_t$, rather than at the stale AMM price $P^{DEX}_t$.
 \end{enumerate}
-Because the rebalancing strategy executes the same sequence of trades as the AMM but at better prices (selling at $m_t > P^{DEX}_t$ when prices rise, and buying at $m_t < P^{DEX}_t$ when prices fall), its value $V^{reb}_t$ strictly exceeds the LP's value $V^{LP}_t$. The difference is the LVR:
-\begin{equation}
-    LVR_t = V^{reb}_t - V^{LP}_t.
-\end{equation}
+Because the rebalancing strategy executes the same sequence of trades as the AMM but at better prices (selling at $m_t > P^{DEX}_t$ when prices rise, and buying at $m_t < P^{DEX}_t$ when prices fall), \rev{its value $V^{reb}_t$ exceeds the LP's ex-fee pool value. In our discrete-time accounting (Equation~\eqref{eq:lvr-identity} below), where $V_t^{\mathrm{LP}}$ denotes the LP's total mark-to-market wealth inclusive of cumulative fees $F_t$, cumulative LVR satisfies $\mathrm{LVR}_t = V_t^{\mathrm{reb}} - (V_t^{\mathrm{LP}} - F_t)$, so that hedged PnL is $V_t^{\mathrm{LP}} - V_t^{\mathrm{reb}} = F_t - \mathrm{LVR}_t$.}
 
 
 Milionis et al. \cite{milionis2023} show that if the external reference price $m_t$ follows a diffusion process with 
@@ -544,7 +566,7 @@ The cumulative LVR over a period $[0, T]$ is given by:
 \end{equation}
 where $x^*(p)$ is the AMM's demand curve (the inventory of token 0 held by the pool at price $p$), and $|x^{*\prime}(p)| = |\frac{dx}{dp}|$ is the marginal liquidity, representing how aggressively the AMM trades against price changes.
 
-In the specific context of Uniswap v3 , the inventory function is determined by the active concentrated liquidity $L_t$. 
+In the specific context of Uniswap v3, the inventory function is determined by the active concentrated liquidity $L_t$. 
 Within a specific tick range, the relationship between token 0 inventory and square-root price $s = \sqrt{p}$ is 
 given by Equation (7):
 \begin{equation}
@@ -554,12 +576,21 @@ To apply the general LVR Equation \ref{eq:lvr_general}, we compute the marginal 
 \begin{equation}
     \left| \frac{dx}{dp} \right| = \left| \frac{dx}{ds} \frac{ds}{dp} \right| = \left| \left( -\frac{L_t}{s^2} \right) \left( \frac{1}{2\sqrt{p}} \right) \right| = \frac{L_t}{2 p \sqrt{p}}.
 \end{equation}
-Substituting this marginal liquidity back into Equation \ref{eq:lvr_general} (with $p = m_t$), we obtain the instantaneous LVR specific to a Uniswap v3 position:
+Substituting this marginal liquidity back into Equation \ref{eq:lvr_general} \rev{(evaluated at the contemporaneous external reference price $p = m_t$, which in the frictionless continuous-time limit of \cite{milionis2023} coincides with the continuously arbitraged pool price)}, we obtain the instantaneous LVR specific to a Uniswap v3 position:
 \begin{equation}
     l_t^{v3} = \frac{\sigma_t^2 m_t^2}{2} \cdot \frac{L_t}{2 m_t \sqrt{m_t}} = \frac{\sigma_t^2 L_t \sqrt{m_t}}{4}.
     \label{eq:lvr_univ3}
 \end{equation}
-Equation \ref{eq:lvr_univ3} provides the key intuition for our agent-based model: the cost of providing liquidity scales linearly with the active liquidity $L_t$ and the price level $\sqrt{m_t}$, and quadratically with volatility $\sigma_t$. Crucially, because $L_t$ is the concentrated liquidity, LVR is only incurred when the reference price $m_t$ falls within the LP's active tick range (where $L_t > 0$); inactive positions do not suffer LVR.
+\begin{revblock}
+Equation \ref{eq:lvr_univ3} clarifies the two distinct effects of range width in concentrated liquidity. First, conditional on the price remaining inside the position's range, concentrating a given capital endowment into a narrower tick interval $[i_a, i_b]$ increases the deployed liquidity parameter $L_t$ (Equation~\eqref{eq:lp-Lmax-cash}), which scales both instantaneous fee accrual and instantaneous LVR $l_t^{v3}$ linearly in $L_t$. Second, a narrower range increases the probability that the price exits $[i_a, i_b]$; once the position is out of range, it is held entirely in a single token, so both local LVR accumulation and fee accrual drop to zero until the price re-enters the range or the LP recenters the position.
+
+To avoid any ambiguity across performance metrics used in the literature, we distinguish three benchmarks:
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Unhedged PnL ($V_t^{\mathrm{LP}} - V_0^{\mathrm{LP}}$):} total mark-to-market wealth change in token~1, combining fee revenue, adverse-selection costs, and directional exposure to the risky asset;
+  \item \textbf{HODL / Impermanent-Loss benchmark ($V_t^{\mathrm{HODL}} = x_0 m_t + y_0$):} a static buy-and-hold portfolio that freezes the initial token bundle $(x_0, y_0)$ deposited at minting (used by active LPs as a simple position-level take-profit / stop-loss trigger);
+  \item \textbf{Self-financing rebalancing benchmark ($V_t^{\mathrm{reb}}$):} the dynamic benchmark of \cite{milionis2023} that matches the LP's contemporaneous risky-asset inventory $x_t^{\mathrm{reb}} = x_t^{\mathrm{LP}}$ at the end of every block by trading frictionlessly at the CEX price $m_t$, isolating hedged PnL ($\Pi_t^{\mathrm{hedged}} = V_t^{\mathrm{LP}} - V_t^{\mathrm{reb}} = F_t - \mathrm{LVR}_t$) from directional market risk.
+\end{itemize}
+\end{revblock}
 
 \subsubsection{Rebalancing Benchmark in Discrete Time}
 
@@ -655,8 +686,10 @@ Net profit is
   Y_t(q) \;-\; m_t(1+\phi_{\mathrm{flash}})\,q \;-\; c_{\mathrm{fix}},
   \label{eq:arb-profit-0in}
 \end{equation}
-where $c_{\mathrm{fix}}\ge 0$ captures fixed costs (e.g. gas) in token 1 units. For simplicity, we will
-consider $c_{\mathrm{fix}} = 0$. 
+\begin{revblock}
+where $c_{\mathrm{fix}}\ge 0$ captures fixed costs (e.g.\ base gas and priority tips) in token 1 units. \rev{In our experiments we set $c_{\mathrm{fix}} = 0$ and retain the proportional flash-loan financing cost $\phi_{\mathrm{flash}} = 1$~bp ($10^{-4}$). This modeling choice isolates the proportional no-arbitrage wedge created by taker fees and capital financing without confounding the fee comparison with an arbitrary fixed order-size threshold; modeling endogenous gas-price auctions and builder tips is left to future work. More broadly, Maximal Extractable Value (MEV) \cite{flashboys}—value extracted through transaction inclusion, exclusion, or ordering—is represented in our simulator through two explicit channels: (i) top-of-block priority arbitrage on stale AMM quotes (active in Models~0--2) and (ii) atomic Just-In-Time (JIT) liquidity wrapping around large pending swaps (active in Model~2).} 
+
+\end{revblock}
 
 Fees are charged on the input: only the fee-adjusted amount $u=(1-f_t)q$
 moves the AMM state. Let $P_t(q)$ denote the marginal DEX price (token 1 per token 0)
@@ -920,6 +953,7 @@ synchronization among all the LPs.
 
 \paragraph{JIT LP (Jiter)}
 
+\begin{revblock}
 The Jiter is a MEV-style liquidity provider, motivated by documented JIT liquidity and priority-ordering 
 behavior in AMMs \cite{wan2022just,flashboys}, that tries to capture swap fees by providing liquidity only 
 for the short window around a large swap. In each block, the Jiter is enabled only when $p_{\mathrm{JIT}}>0$, and $q^{\max}_{\mathrm{JIT}}>0$, where $p_{\mathrm{JIT}}$ is the Bernoulli attempt 
@@ -927,14 +961,16 @@ probability. Conditional on an attempt, the current implementation sorts pending
 (valued in token~1) and targets only the single largest pending swap. When 
 the selected target reaches execution, the swap is wrapped as jit mint $\to$ swap $\to$ jit burn: the Jiter 
 mints a one-tick-wide position, lets the swap trade against this added liquidity, and then immediately burns 
-the position. The mint size is not a fixed 90\% liquidity target. Instead, it is chosen by maximizing an 
-expected one-tick profit approximation that trades off expected fee capture against the flash-financing cost 
-of the minted principal. The parameter $q^{\max}_{\mathrm{JIT}}$ caps the Jiter's post-mint share of liquidity 
-in the tick; in the baseline, $q^{\max}_{\mathrm{JIT}}=0.90$. The mint is skipped whenever the optimized size is 
-non-positive or the expected fee capture does not cover the flash-loan fee. We model the mint as flash-funded and 
+the position. The 90\% parameter is an upper bound on its post-mint liquidity share in the targeted tick, not a fixed mint size or a pool-wide fee share. For existing tick liquidity $E$, it restricts $L_{\mathrm{JIT}}/(E+L_{\mathrm{JIT}})\le0.90$, equivalently $L_{\mathrm{JIT}}\le9E$. Within this bound, the searcher chooses liquidity to maximize the incremental round-trip profit
+\[
+ \Pi(L)=m\,(x_{\mathrm{burn}}-x_{\mathrm{mint}})
+       +(y_{\mathrm{burn}}-y_{\mathrm{mint}})+mF_x+F_y-c_{\mathrm{flash}}(L),
+\]
+in token~1, where $x,y$ are principal token amounts, $F_x,F_y$ are earned fees and $m$ is the contemporaneous external midprice before liquidation impact. The optimizer compares no participation, the cap, the tick-crossing kink and any admissible interior stationary point. A swap fee above the financing rate does not by itself guarantee positive profit or an interior optimum. The cap is a maintained bound on local dilution, not an empirically estimated optimal share. A bundle is accepted only if its realized net cash increment is positive and its mint--swap--burn completes atomically; otherwise its effects are rolled back and the user swap is attempted without JIT. This specification includes principal inventory changes as well as fee capture and funding cost. We model the mint as flash-funded and
 charge a per-mint financing cost given by the JIT flash-loan fee (0.01\%); upon burning, it withdraws principal 
 plus accrued fees and nets any remaining token0 exposure by converting it back to token1 at the current reference 
 price.
+\end{revblock}
 
 
 
@@ -986,6 +1022,30 @@ From \eqref{eq:lvr-identity} we obtain the following PnL notions:
 By design, hedged PnL cannot be improved by taking more price risk: any strategy that alters
 the LP's exposure path $x_t$ changes both the benchmark and the AMM wealth in lockstep.
 Only the balance between fees collected and LVR determines $\Pi_t^{\mathrm{hedged}}$.
+
+\begin{revnewblock}
+\paragraph{Notation for flow metrics used in Section~\ref{sec:results}.}
+Throughout the results we write $H_t$ for the cumulative hedged PnL of Equation~\eqref{eq:hedged-pnl} at the end of block $t$,
+\begin{equation}
+  H_t \equiv \Pi_t^{\mathrm{hedged}} = F_t - \mathrm{LVR}_t .
+  \label{eq:H-def}
+\end{equation}
+For a single block $t$, we define the block increments of hedged PnL, fees, and LVR as
+\begin{equation}
+  \Delta H_t = H_t - H_{t-1}, \qquad
+  \Delta \mathrm{Fee}_t = F_t - F_{t-1}, \qquad
+  Y_t = \Delta \mathrm{Fee}_t - \Delta H_t = \mathrm{LVR}_t - \mathrm{LVR}_{t-1}.
+  \label{eq:block-flows}
+\end{equation}
+The quantity $Y_t$, which we call the \emph{flow LVR residual}, is the part of the block fee flow that is absorbed by adverse selection: $\Delta H_t>0$ if and only if fees collected in the block exceed the LVR incurred in the same block. Over a post-burn-in window $[T_{\mathrm{skip}},T)$, the window flows are obtained by summing the block increments,
+\begin{equation}
+  \Delta H = \sum_{t=T_{\mathrm{skip}}}^{T-1} \Delta H_t, \qquad
+  \Delta \mathrm{Fee} = \sum_{t=T_{\mathrm{skip}}}^{T-1} \Delta \mathrm{Fee}_t, \qquad
+  Y = \Delta\mathrm{Fee} - \Delta H .
+  \label{eq:window-flows}
+\end{equation}
+Finally, a superscript identifies the LP cohort over which these quantities are aggregated. In particular, the superscript ``$\mathrm{ord}$'' (ordinary LPs) denotes the sum over all standing passive and active LPs, excluding the exogenous initialization liquidity and the flash-funded Jiter; for example, $\Delta H^{\mathrm{ord}}_t = \sum_{i\in\mathrm{passive}\cup\mathrm{active}} \Delta H_{i,t}$.
+\end{revnewblock}
 % \subsubsection{Liquidity Providers}
 
 % LPs deposit liquidity into the AMM and collect fees. We have three kinds of LPs:
@@ -1124,41 +1184,53 @@ The noise trader represents uninformed or urgency-driven flow:
 
 Noise traders pay fees to LPs and add volume, but their trades also move the AMM price away
 from the CEX mid, creating opportunities for arbitrageurs and, hence, contributing to LVR. The noise trader's PnL is computed at the end of each block using the CEX price to convert everything in token 1.
+\begin{revnewblock}
+In the baseline specification, noise-trader arrivals are fee-inelastic, so all price- and fee-sensitive routing is carried by the smart router. In Section~\ref{subsubsec:a06_demand_elasticity} we relax this assumption by introducing a fee-sensitive arrival intensity: each noise arrival submits an AMM swap with state-contingent intensity
+\begin{equation}
+  q_{\mathrm{noise}}(f_t) = \lambda_{\mathrm{noise},0} \exp\bigl(-\kappa (10^4 f_t - 1)\bigr),
+  \label{eq:noise-elastic}
+\end{equation}
+anchored at the reference fee $f_0 = 1$~bp ($10^{-4}$), where $\lambda_{\mathrm{noise},0}$ is the baseline Poisson arrival rate, $10^4 f_t$ is the applied fee in basis points, and $\kappa \ge 0$ parameterizes fee sensitivity in units of $\text{bps}^{-1}$ (with $\kappa = 0$ recovering the fee-inelastic baseline).
+\end{revnewblock}
 
 
-\paragraph{Micro-step event probabilities.}
-As already said in Section \ref{subsubsec:mempool}, the simulator advances in discrete blocks (indexed by $t=1,\dots,T$). Each block contains $B$ micro-steps (indexed by $\tau=1,\dots, B$) that represent within-block order arrival, while execution is aggregated at the block boundary via a mempool replay. For each event class $e$ (e.g., noise trades, LP mints, LP burns), the configuration specifies a micro-step arrival probability $p_e\in[0,1]$.
-
-Within each block, arrivals are sampled independently across micro-steps as
-\[
-A_{e,t,\tau}\sim \text{Bernoulli}(p_e),\qquad \tau=1,\dots,B,
-\]
-and one event of type $e$ is instantiated whenever $A_{e,t,\tau}=1$. The resulting number of arrivals within block $t$ is
-\[
-N_{e,t}=\sum_{\tau=1}^B A_{e,t,\tau}\sim \text{Binomial}(B,p_e),
-\]
-hence $\mathbb{E}[N_{e,t}]=Bp_e$ and the expected number of events per block scales linearly with the block time $B$.
-
-Each realized event is instantiated as an intent and assigned to an eligible agent (or position) drawn from the corresponding candidate set (e.g., agents that are “due” and not in cooldown), allowing multiple intents per agent in a block when applicable. All intents accumulated over the block are then executed at the block boundary (mempool replay), which decouples stochastic arrival from on-chain ordering while keeping the arrival process directly controllable through $p_e$.
+\begin{revblock}
+\paragraph{Micro-step arrival counts and block-level LP targets.}
+As described in Section \ref{subsubsec:mempool}, the simulator advances in discrete blocks ($t=1,\dots,T$), each subdivided into $B$ micro-steps ($\tau=1,\dots, B$, with $1$~micro-step $= 1$~s). To ensure exact consistency between the mathematical specification, Table~\ref{tab:common_params}, and the simulation engine, we distinguish how liquidity-taker arrivals and standing-LP review actions are sampled:
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Liquidity-taker arrivals (smart routers and noise traders):} Within each micro-step $\tau \in \{1,\dots,B\}$, the number of smart-router and noise-trader arrivals is drawn from independent Poisson distributions with per-second intensities $\lambda_{\mathrm{smart}}$ and $\lambda_{\mathrm{noise}}$ (Table~\ref{tab:common_params}):
+  \[
+    A_{e,t,\tau} \sim \mathrm{Poisson}(\lambda_e), \qquad e \in \{\mathrm{smart},\, \mathrm{noise}\}, \quad \tau = 1,\dots,B,
+  \]
+  so that the total number of arrivals of class $e$ over block $t$ is $N_{e,t} = \sum_{\tau=1}^B A_{e,t,\tau} \sim \mathrm{Poisson}(B\lambda_e)$ with expectation $\mathbb{E}[N_{e,t}] = B\lambda_e$ (and for small $\lambda_e$, the per-second Poisson count closely matches a Bernoulli trial with probability $\lambda_e$).
+  \item \textbf{Standing-LP review, mint, and burn actions:} The configured intensity $\lambda_e$ defines a potential action target drawn once per block as $K_{e,t}\sim\mathrm{Poisson}(B\lambda_e)$. At $\lambda_e=0.10\text{ s}^{-1}$ and $B=5$, its mean is $0.50$; it is not a Bernoulli action probability. Mints sample with replacement from eligible agents due on their review clock and outside cooldown; passive burns sample without replacement from eligible position slots, capped by availability. Targets, queued instructions and completed actions therefore differ. Review clocks are geometric and checked at block boundaries; take-profit, stop-loss and recenter actions are state-dependent, not additional Poisson trader arrivals.
+\end{itemize}
+Queued DEX intents are replayed at the block boundary; smart orders choosing the external venue have already executed during intake. Potential trader arrivals and LP action targets scale in mean with $B$, but realized execution counts and LP review frequencies need not do so because eligibility, routing, cooldown and execution constraints are endogenous.
+\end{revblock}
 
 
 
 \subsection{Dynamic Fee Schedules}
 \label{subsec:fees}
 
+\begin{revblock}
 A central feature of the model is a time-varying taker fee $f_t \in [0,1)$, representing the fraction of 
 notional charged to traders and paid to LPs.
 At each step, a raw fee proposal $f^{\mathrm{raw}}_t$ is computed from a chosen signal and then passed 
-through a common controller that bounds the fee and avoid too frequent updates. In market-design terms, this controller treats the AMM fee as an endogenous transaction-cost rule, analogous 
+through a common controller that bounds the fee and avoids too frequent updates. In market-design terms, this controller treats the AMM fee as an endogenous transaction-cost rule, analogous 
 to fee and tax interventions studied in artificial financial markets, but here targeted at AMM adverse 
 selection \cite{westerhoff2006,mannaro2008,pellizzari2009,CARTEA2025105134}.
+\end{revblock}
 
-We consider three modes, based on:
-\begin{enumerate}[label=\roman*), leftmargin=*]
-  \item static
-  \item volatility
-  \item toxicity
-\end{enumerate}
+\begin{revblock}
+To keep terminology unambiguous throughout the paper, we separate the \textbf{four baseline fee policies} from the \textbf{three agent population models}:
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Four baseline fee policies:} (i) \emph{Static fee} ($f_t \equiv f_0$, supplemented in Section~\ref{subsec:revision_experiments} by a full static grid $1$--$100$~bps and matched constant fee controls calibrated on a separate sample); (ii) \emph{On-chain DEX volatility fee}, a self-contained on-chain controller driven by squared log returns of validated DEX prices; (iii) \emph{Oracle-based CEX volatility fee}, a controller relying on an external price oracle and driven by squared log returns of the CEX price; and (iv) \emph{Price-gap (``toxicity'') fee}, an oracle-based controller driven by the excess opening log price gap between the DEX and CEX beyond the inherited fee band.
+  \item \textbf{Three agent population models (Section~\ref{sec:results}):} \emph{Model~0} (arbitrageur, smart router, noise trader, and passive LPs only), \emph{Model~1} (adding concentrated active LPs alongside passive LPs), and \emph{Model~2} (adding the JIT searcher funded via flash loans alongside passive and active LPs).
+\end{itemize}
+\end{revblock}
+
+\rev{The policies relying on an external reference price are not informationally equivalent to the DEX-only policy. We retain them as explicit oracle-based benchmarks while holding the concentrated liquidity execution and position accounting mechanism fixed. Observing an external price does not itself revalue existing LP positions or reset the pool price. An oracle-indexed re-pegging pool or spread-quoting mechanism would change that mechanism; we have not implemented or evaluated it. Consequently, the present results do not establish superiority over re-pegging or the optimal use of oracle information.}
 
 \paragraph{EWMA smoothing}
 Several controllers use a smoothed version of a noisy observation process $x_t$ through an exponentially 
@@ -1168,13 +1240,6 @@ weighted moving average (EWMA)
   \label{eq:ewma}
 \end{equation}
 with $\lambda\in(0,1)$. 
-% In the implementation, $\lambda$ is parameterized by a half-life in steps $h$,
-% \begin{equation}
-%   \lambda = \exp\!\left(-\frac{\ln 2}{h}\right),
-%   \qquad\Rightarrow\qquad
-%   1-\lambda \ \text{is the EWMA gain.}
-%   \label{eq:ewma-halflife}
-% \end{equation}
 
 \paragraph{Static fee}
 The fee is constant:
@@ -1184,13 +1249,21 @@ The fee is constant:
 \end{equation}
 where $f_0$ is the initial fee level (and the fixed fee in static mode).
 
-\paragraph{Volatility based fee}
-This controller reacts to realized volatility of the price. We employ two variants according to the venue we take as reference. For simplicity, we report here the specification relative to the CEX price. It is totally similar in the case of the (validated) DEX price\footnote{Using the CEX price requires the AMM to have an oracle able to read that price. In practice, this is possible but it adds a new risk relative to oracle failures.}.
-Define 
-\begin{equation}
-  vol\_obs_t = \bigl(\ln(m_t) - \ln(m_{t-1})\bigr)^2,
-\end{equation}
-and its EWMA $\hat{\sigma}_t = \mathrm{EWMA}(vol\_obs_t)$ as in \eqref{eq:ewma}.
+\begin{revblock}
+\paragraph{Volatility-based fees (DEX volatility and CEX volatility)}
+This controller reacts to realized price volatility. We employ two distinct variants according to the price series used as input:
+\begin{itemize}[leftmargin=*]
+  \item \textbf{On-chain DEX-volatility fee:} uses the validated end-of-block AMM price $P_t^{\mathrm{DEX}}$, requiring no external oracle:
+  \begin{equation}
+    vol\_obs^{\mathrm{DEX}}_t = \bigl(\ln(P^{\mathrm{DEX}}_t) - \ln(P^{\mathrm{DEX}}_{t-1})\bigr)^2.
+  \end{equation}
+  \item \textbf{Oracle-assisted CEX-volatility fee:} uses the reference market price $m_t$, which in practice requires a low-latency external price oracle (introducing oracle latency and manipulation considerations):
+  \begin{equation}
+    vol\_obs^{\mathrm{CEX}}_t = \bigl(\ln(m_t) - \ln(m_{t-1})\bigr)^2.
+  \end{equation}
+\end{itemize}
+In either variant, let $\hat{\sigma}_t = \mathrm{EWMA}(vol\_obs_t)$ as in \eqref{eq:ewma}.
+\end{revblock}
 The raw fee proposal is:
 \begin{equation}
   f^{\mathrm{raw}}_t = k_{\sigma}\, \sqrt{\hat{\sigma}_t},
@@ -1198,17 +1271,20 @@ The raw fee proposal is:
 \end{equation}
 where $k_{\sigma}>0$ scales sensitivity.
 
-\paragraph{Toxicity based fee}
-This controller measures arbitrage ``toxicity'' via the price gap that exceeds the current fee band.
-Let $f_{t^-}$ be the fee inherited at the opening of block $t$, before the controller commits any same-block update, and define the fee band in log-space:
+\begin{revblock}
+\paragraph{Opening price-gap ("toxicity") fee}
+In the AMM microstructure studied here, adverse selection arises when the on-chain pool price $P^{\mathrm{DEX}}_t$ becomes stale relative to the external reference price $m_t$, creating an exploitable arbitrage wedge at the block boundary. Rather than measuring private trader information directly (which is unobservable on-chain), this controller uses the excess opening CEX--DEX log-price gap beyond the inherited fee band as an observable \textbf{stale-quote arbitrage-pressure proxy} (referred to concisely as the ``toxicity'' or price-gap schedule throughout the paper). Like the CEX-volatility rule, this controller requires observing the external reference price $m_t$ and should therefore be interpreted as an oracle-assisted benchmark controller that responds to the confirmed cross-venue mispricing available when the block fee is committed, rather than to return variance alone. It cannot observe the price innovations occurring later within the block.
+
+Specifically, let $f_{t^-}$ be the fee inherited at the opening of block $t$, before the controller commits any same-block update, and define the inherited one-sided fee band in log-space:
 \begin{equation}
   f_{\mathrm{band ln}} = -\ln(1-f_{t^-}).
 \end{equation}
-Let the absolute log price gap be
+Let the opening absolute log price gap between the confirmed AMM price and the reference market be
 \begin{equation}
-      \Delta_{\mathrm{cex\_dex}} = \bigl|\ln(P^{\mathrm{DEX}}_t) - \ln(m_t)\bigr|.
+      \Delta_{\mathrm{cex\_dex}} = \bigl|\ln(P^{\mathrm{DEX}}_{t-1}) - \ln(m_{t-1})\bigr|.
 \end{equation}
-The excess basis observation uses this inherited block-open fee, avoiding any circular dependence on the fee that is being computed for the current block:
+The excess price-gap observation uses this inherited block-open fee, avoiding any circular dependence on the fee that is being computed for the current block:
+\end{revblock}
 \begin{equation}
   B_{obs,t} = \max\!\bigl(0,\ \Delta_{\mathrm{cex\_dex}} - f_{\mathrm{band ln}}\bigr),
   \label{eq:basis-obs}
@@ -1223,7 +1299,7 @@ The raw fee is:
   f^{\mathrm{raw}}_t = k_{\mathrm{tox}}\, \tilde{B}_t ,
   \label{eq:tox-fee}
 \end{equation}
-with $k_{\mathrm{tox}}>0$.
+with $k_{\mathrm{tox}}>0$. \rev{Section~\ref{sec:stylized} (Figure~\ref{fig:a12_signal_diagnostics} and Table~\ref{tab:a12_signal_correlations}) reports simulation-based associations of this block-start gap and its excess over the inherited fee band with subsequent same-block ordinary-LP flow LVR; these are not observations of private information or a causal signal ablation.}
 
 In the volatility and toxicity modes, $f_0$ is the initial fee and the static-fee level. 
 The implemented dynamic proposal has the form
@@ -1318,8 +1394,8 @@ are chosen to be consistent with the empirical calibration in \cite{dinosse_gatt
 section in which we shows that even without a proper empirical calibration, the model is able to generate realistic 
 price and trade dynamics, see Section \ref{sec:stylized}.
 
-Unless otherwise stated, summary figures report mean \(\pm\) standard error across 100 independent seeds per 
-\((\text{model},\text{fee schedule})\) configuration.
+\rev{All experiments in Section~\ref{sec:results} share the Heston specification in Table~\ref{tab:common_params} (Section~\ref{subsec:cex}) and a synchronized common random numbers protocol evaluated after burn-in over $[3000,13000)$ across $N=10$ paired evaluation seeds, with matched constant controls calibrated and frozen on two disjoint calibration seeds. Unless noted otherwise, ensemble summaries report the sample mean $\pm$ sample standard deviation across seeds, supplemented in the text by paired Monte Carlo standard errors ($\mathrm{MCSE}=\mathrm{SD}/\sqrt{10}$).}
+% Provenance: evaluation seeds 22001--22010; calibration seeds 21001--21002; synchronized RNG mode indexed_v1; Heston QE-M/128.
 
 The main metrics of interest are:
 \begin{itemize}
@@ -1344,7 +1420,7 @@ The main metrics of interest are:
 \scriptsize
 \renewcommand{\arraystretch}{1.05}
 \begin{longtable}{|p{0.19\textwidth}|p{0.56\textwidth}|p{0.19\textwidth}|}
-\caption{Baseline simulation parameters shared across all models.}
+\caption{\rev{Baseline simulation parameters shared across all models and experiments.}}
 \label{tab:common_params}\\
 \hline
 \textbf{Symbol} & \textbf{Description} & \textbf{Value} \\
@@ -1361,19 +1437,19 @@ The main metrics of interest are:
 
 \rowcolor{groupgray}\multicolumn{3}{|l|}{\textbf{Reference market (CEX): Heston}}\\
 \hline
-\(\mu\) & Drift of \(\ln m_t\) per micro-step & \(0\) \\
+\(\mu\) & Drift of \(\ln m_t\) per micro-step (assumed) & \(0\) \\
 \hline
-\(\sigma_0\) & Initial instantaneous volatility per micro-step (\(v_0=\sigma_0^2\)) & \(1.5\times10^{-4}\) \\
+\(\sigma_0\) & Initial instantaneous volatility per micro-step (\(v_0=\sigma_0^2=\theta\)) & \(7.5728\times10^{-5}\) \\
 \hline
-\(\kappa\) & Mean reversion speed of variance \(v_t\) & \(1.0\) \\
+\(\kappa\) & Mean reversion speed of variance \(v_t\) (\(\text{s}^{-1}\)) & \(8.8600\times10^{-4}\) \\
 \hline
-\(\theta\) & Long-run variance level & \(1.0\times10^{-8}\) \\
+\(\theta\) & Long-run variance level (\(\text{s}^{-1}\)) & \(5.7348\times10^{-9}\) \\
 \hline
-\(\sigma_v\) & Volatility of variance (vol-of-vol) & \(1.0\times10^{-3}\) \\
+\(\sigma_v\) & Volatility of variance (\(\text{s}^{-1}\)) & \(3.0394\times10^{-6}\) \\
 \hline
-\(\rho\) & Corr.\ between price and variance shocks & \(-0.5\) \\
+\(\rho\) & Corr.\ between price and variance shocks (assumed) & \(0\) \\
 \hline
-\(v_0\) & Initial variance level & \(2.25\times10^{-8}\) \\
+\(v_0\) & Initial variance level (\(=\theta\)) & \(5.7348\times10^{-9}\) \\
 \hline\hline
 
 \rowcolor{groupgray}\multicolumn{3}{|l|}{\textbf{Initial prices and CEX impact}}\\
@@ -1387,7 +1463,7 @@ The main metrics of interest are:
 \hline
 \(\lambda_{\mathrm{smart}},\,\lambda_{\mathrm{noise}}\) & Poisson arrival intensities per micro-step / second & \((0.16,\,0.16)\) \\
 \hline
-\(\lambda_{\mathrm{act\ mint}},\lambda_{\mathrm{pass\ mint}},\lambda_{\mathrm{pass\ burn}}\) & LP-intent Poisson intensities per micro-step / second & \((0.10,\,0.10,\,0.10)\) \\
+\(\lambda_{\mathrm{act\ mint}},\,\lambda_{\mathrm{pass\ mint}},\)\\\(\lambda_{\mathrm{pass\ burn}}\) & LP intent Poisson intensities per micro-step / second & \((0.10,\,0.10,\,0.10)\) \\
 \hline
 \(\mu_{\mathrm{tr}},\,\sigma_{\mathrm{tr}}\) & Log-normal location and scale for both smart-router and noise-trader token-1 notional & \((2.5,\,1.5)\) \\
 \hline
@@ -1464,171 +1540,158 @@ The main metrics of interest are:
 \endgroup
 
 \FloatBarrier
-\subsection{Microstructure diagnostics}
+\subsection{\rev{Microstructure diagnostics and opening price gap validation}}
 \label{sec:stylized}
-Before comparing fee policies, we validate that the ABM reproduces the expected microstructure channel: block-time 
-latency generates transient CEX--DEX deviations that are harvested by priority arbitrage, implying adverse selection (LVR) for LPs.
+\rev{Before comparing fee policies across populations, we examine two microstructure diagnostics: (i) transient CEX--DEX deviations under block settlement together with the no-arbitrage band implied by fees, and (ii) the association between the confirmed opening CEX--DEX price gap and the subsequent block's ordinary LP accounting LVR residual.}
 
+\begin{revblock}
+% Provenance: paired Model 0 seed 22001 trajectory (indexed_v1), archive jedc_revision_feller_v2_32w_20261124.
 Figure~\ref{fig:microstructure_prices} compares the reference (CEX) price with the AMM (DEX) price and the implied 
-no-arbitrage band. The DEX series exhibits pronounced spikes because the CEX price evolves within each block while 
-on-chain swaps are executed at the block boundary. More broadly, this channel is consistent with artificial-market evidence that latency and high-frequency priority mechanisms can generate short-horizon volatility and instability even when they improve price alignment in normal periods \cite{leal2016,gao2024,yagi2020}. Under static fees, mispricings are then corrected by the prioritized arbitrage intent in the next block replay, generating the spike-and-reversion dynamics documented empirically in \cite{dinosse_gatta}. 
-Under toxicity-based fees, the same stale-quote gaps are often absorbed by a wider no-arbitrage band, so fewer 
-economically sensible arbitrage swaps are executed and the visible pull of the DEX price back toward the CEX price is attenuated. 
-In the representative Model~0 seed used for the zoom, executed arbitrage swaps fall from 9,651 under static fees to
-6,549 under toxicity fees, while in-band arbitrage no-ops rise from 3,349 to 6,451. Sparse or low-liquidity tick regions
-can also stop an arbitrage swap before its unconstrained target; this liquidity-friction mechanism is present under both 
-fee schedules, whereas the comparative attenuation in panel (b) is driven by the wider dynamic-fee no-arbitrage wedge. 
+no-arbitrage band for a representative paired Model~0 evaluation trajectory. \rev{By Equation~\eqref{eq:no-arb-band}, the static taker fee $f_0 = 1$~bp and the flash loan fee $\phi_{\mathrm{flash}} = 1$~bp combine into a no-arbitrage half-width $\delta_t = 10^4 \ln\bigl((1+\phi_{\mathrm{flash}})/(1-f_0)\bigr) \approx 2.0$~bps ($\approx \$0.79$ around $m_t \approx \$1{,}975$), so the shaded corridor is narrow on the broad price axis of panel (a). To make the band and its boundaries clearly visible without repeating the price trajectories, panel (b) of Figure~\ref{fig:microstructure_prices} plots the signed log deviations $10^4\ln(P_t/m_{t-1})$ and $10^4\ln(m_t/m_{t-1})$ (in basis points) relative to the lagged snapshot center $m_{t-1}$ over blocks $9340$--$9400$, using a shaded amber corridor with explicit boundary lines and a magnifying inset over blocks $9346$--$9354$ for the $\pm 2.0$~bps static regime.} The DEX series exhibits pronounced spikes because the CEX price evolves within each block while 
+on-chain swaps are executed at the block boundary \cite{leal2016,gao2024,yagi2020}. Under static fees, mispricings are corrected by the prioritized arbitrage intent in the next block replay, generating the spike-and-reversion dynamics documented empirically in \cite{dinosse_gatta}. 
+Under \rev{price-gap (``toxicity'') fees, the same stale quotes are often absorbed by a wider no-arbitrage band (expanding up to $\pm 74.6$~bps during stressed episodes in this window)}, so fewer 
+arbitrage swaps are executed and the visible pull of the DEX price back toward the CEX price is attenuated. 
+In this representative Model~0 trajectory over the $10{,}000$ evaluation blocks $[3000,13000)$, executed arbitrage swaps fall from $5{,}885$ under static $1$~bp fees to $5{,}219$ under price-gap fees (across all $N=10$ Model~0 evaluation seeds, the mean falls from $6{,}125.9\pm 125.0$ to $5{,}358.6\pm 65.0$). Sparse or low-liquidity tick regions
+can also stop an arbitrage swap before its unconstrained target; this liquidity friction is present under both 
+fee schedules, whereas the comparative attenuation under the \rev{price-gap} rule is driven by the wider dynamic no-arbitrage wedge. 
 The apparent lag between the CEX series and the shaded band is structural: the band is computed from the lagged snapshot 
 \(m_{t-1}\), whereas the plotted \(m_t\) is the contemporaneous end-of-block reference price after intra-block diffusion.
+\end{revblock}
 
 
 \begin{figure}[!htbp]
   \centering
-  \begin{subfigure}{0.95\linewidth}
+  \begin{subfigure}{0.96\linewidth}
     \centering
-    \includegraphics[width=\linewidth]{images/259572_static_LPpassiveshare1_pjit0.0_1_price_steps10000.png}
-    \caption{End-of-block CEX and DEX prices with the no-arbitrage band (representative static-fee run).}
+    \includegraphics[width=\linewidth]{images/representative_static_price_large.pdf}
+    \caption{\rev{End-of-block CEX and DEX prices and log return distributions over the evaluation horizon $[3000,13000)$ in a representative Model~0 static $1$~bp run.}}
   \end{subfigure}
 
-  \vspace{0.4em}
+  \vspace{0.35em}
 
-  \begin{subfigure}{0.95\linewidth}
+  \begin{subfigure}{0.98\linewidth}
     \centering
-    \includegraphics[width=\linewidth]{images/microstructure_price_static_vs_toxicity.pdf}
-    \caption{Zoomed comparison of the same Model~0 seed and parameters under static fees (left) and toxicity-based fees (right).}
+    \includegraphics[width=\linewidth]{images/jedc_a12_microstructure_band_visibility.pdf}
+    \caption{\rev{Zoomed comparison (blocks $9340$--$9400$, same paired Model~0 trajectory) showing signed log deviations in basis points relative to $m_{t-1}$, with a magnifying inset over blocks $9346$--$9354$. Under Equation~\eqref{eq:no-arb-band}, the static taker fee ($f_0=1$~bp) plus the flash loan fee ($\phi_{\mathrm{flash}}=1$~bp) produces the $\pm 2.0$~bps no-arbitrage corridor $\delta_t = 10^4\ln((1+\phi_{\mathrm{flash}})/(1-f_0))$.}}
   \end{subfigure}
-  \caption{Microstructure illustration in Model~0. Panel (a) shows the static-fee CEX and DEX prices with the no-arbitrage band. 
-  Panel (b) shows that toxicity-based fees widen the no-arbitrage band during stale-quote episodes, reducing executed arbitrage 
-  and attenuating the next-block correction of the DEX price toward the CEX price.}
+  \caption{Microstructure illustration in Model~0 (representative paired simulation). Panel (a) shows CEX and DEX price levels and return distributions under static $1$~bp fees. 
+  \rev{Panel (b) contrasts the $\pm 2.0$~bps static no-arbitrage corridor (combining $f_0 = 1$~bp and $\phi_{\mathrm{flash}} = 1$~bp from Equation~\eqref{eq:no-arb-band}) with the dynamically widened price-gap band in basis points around $m_{t-1}$.}}
   \label{fig:microstructure_prices}
 \end{figure}
 
+\begin{revblock}
 Another informative diagnostic is the autocorrelation function (ACF) of end-of-block DEX returns. 
-Figure~\ref{fig:microstructure_acf} contrasts the static-fee baseline with the toxicity controller. Under static fees, 
-the ACF shows a pronounced negative spike at lag 1, indicating short-horizon mean reversion across consecutive blocks. 
+Figure~\ref{fig:microstructure_acf} contrasts the static $1$~bp baseline with the price-gap controller on the same paired Model~0 realization over $[3000,13000)$. Under static fees, 
+the ACF shows a pronounced negative spike at lag 1 (\(-0.473\)), indicating short-horizon mean reversion across consecutive blocks. 
 A qualitatively similar lag-1 anticorrelation has been documented in \cite{dinosse_gatta} and is often linked to arbitrage dynamics; 
-our simulations show that block-time non-atomic CEX--DEX arbitrage alone can generate this signature. Under toxicity-based fees, 
-the lag-1 spike is strongly attenuated in the same representative seed, consistent with the lower rate of economically 
-sensible arbitrage corrections documented in Figure~\ref{fig:microstructure_prices}.
+our simulations show that block-time non-atomic CEX--DEX arbitrage alone can generate this signature. Under price-gap fees, 
+the lag-1 spike is strongly attenuated to \(-0.031\), consistent with fewer arbitrage corrections in Figure~\ref{fig:microstructure_prices}. Because these two trajectories share synchronized common random numbers (Section~\ref{subsec:revision_experiments}), they experience identical exogenous Heston shocks and arrival primitives; individual trajectories nonetheless remain illustrative realizations rather than ensemble averages.
+\end{revblock}
 
 \begin{figure}[!htbp]
   \centering
-  \includegraphics[width=0.95\linewidth]{images/microstructure_acf_static_vs_toxicity.pdf}
-  \caption{Autocorrelation function of end-of-block DEX log returns in the representative Model~0 seed used in Figure~\ref{fig:microstructure_prices}. 
-  Static fees generate a pronounced lag-1 negative spike (\(-0.458\)); toxicity-based fees attenuate the lag-1 autocorrelation 
-  to \(-0.024\), consistent with fewer next-block arbitrage corrections.}
+  \includegraphics[width=0.98\linewidth]{images/microstructure_acf_static_vs_toxicity_large.pdf}
+  \caption{\rev{Autocorrelation function of end-of-block DEX log returns over $[3000,13000)$ in the representative paired Model~0 realization shown in Figure~\ref{fig:microstructure_prices}. Static $1$~bp fees generate a pronounced lag-1 negative spike (\(-0.473\)); price-gap (``toxicity'') fees attenuate the lag-1 autocorrelation to \(-0.031\), consistent with fewer arbitrage corrections in subsequent blocks.}}
   \label{fig:microstructure_acf}
 \end{figure}
+
+\begin{revblock}
+\paragraph{Simulation diagnostics of the opening price gap proxy against block flow LVR.}
+To verify directly that the opening CEX--DEX price gap captures block-level adverse selection pressure as intended, we evaluate, block by block, three quantities. \end{revblock}\begin{revnewblock}The first is the confirmed opening absolute log price gap: $P_t^{\mathrm{open}}=P_{t-1}^{\mathrm{DEX}}$ and $m_t^{\mathrm{open}}=m_{t-1}$ are both previous-close prices, observed before the within-block evolution and the causal fee update. This is not the fresh pre-replay gap after the $B$ micro-steps,
+\begin{equation}
+  g_t = \bigl|\ln P_t^{\mathrm{open}} - \ln m_t^{\mathrm{open}}\bigr| .
+  \label{eq:gap-raw}
+\end{equation}
+The second quantity is the excess of this opening gap over the inherited one-sided taker fee band, where $f_{t^-}$ denotes the fee in force when block $t$ opens (i.e.\ before any update triggered by block $t$),
+\begin{equation}
+  B_t = \max\bigl(0,\; g_t + \ln(1 - f_{t^-})\bigr).
+  \label{eq:gap-excess}
+\end{equation}
+Since $-\ln(1-f_{t^-}) \approx f_{t^-}$, $B_t$ measures excess over that inherited fee threshold alone. It omits the flash loan wedge, so $B_t>0$ is not a sufficient condition for profitable arbitrage; $B_t=0$ refers to this diagnostic threshold, not the complete no-arbitrage band at execution time. The third quantity is the ordinary LP flow LVR residual in the same block, $Y_t^{\mathrm{ord}} = \Delta\mathrm{Fee}_t^{\mathrm{ord}} - \Delta H_t^{\mathrm{ord}}$, defined in Equation~\eqref{eq:block-flows}; to lighten notation, in this subsection we drop the superscript and write $Y_t$ and $\Delta\mathrm{Fee}_t$ for the ordinary LP aggregates.\end{revnewblock}\begin{revblock} Figure~\ref{fig:a12_signal_diagnostics} and Table~\ref{tab:a12_signal_correlations} report the binned conditional profiles of $Y_t$ and $\Delta\mathrm{Fee}_t$ across opening gap bins together with Pearson ($r$) and Spearman ($\rho$) correlations evaluated over $[3000,13000)$ across all $N=10$ paired evaluation seeds in Model~1 ($100{,}000$ blocks per fee policy).\end{revblock}
+
+\begin{revnewblock}
+\textit{What Figure~\ref{fig:a12_signal_diagnostics} shows.} Each panel sorts the $10\times 10{,}000 = 100{,}000$ evaluation blocks of one fee schedule into six bins of the opening gap $g_t$ ($[0,2)$, $[2,5)$, $[5,10)$, $[10,20)$, $[20,40)$ and $[40,+\infty)$~bps; the label $n$ above each pair of bars is the number of blocks pooled across all ten seeds) and reports, for each bin, the mean block flow LVR $Y_t$ (amber) next to the mean block fee flow $\Delta\mathrm{Fee}_t$ (grey). Note that vertical scales differ across panels. Three regularities emerge.
+
+First, \emph{flow LVR is strongly concentrated in the tail of high opening gaps}. In all four panels, $Y_t$ is near zero (or slightly negative) in the two lowest bins below $5$~bps and modest in $[5,10)$, with blocks below $10$~bps comprising $92.1\%$--$99.4\%$ of the sample. Flow LVR then climbs monotonically and steeply with $g_t$. Under the matched constant $4.52$~bps fee, for instance, mean $Y_t$ jumps from $0.050$ token-1 units per block in $[5,10)$ to $0.364$ in $[10,20)$, $0.991$ in $[20,40)$, and $1.581$ in $[40,+\infty)$ ($n=70$ blocks); the $0.9\%$ of blocks with $g_t\ge 10$~bps ($n=919$) account for $37.2\%$ of the entire window's flow LVR.
+
+Second, \emph{under the constant and volatility fees, fee revenue lags behind flow LVR in stressed blocks}. In panels (a)--(c) the grey fee bars remain well below the amber LVR bars in the upper tail: aggregated over blocks with $g_t\ge 10$~bps, fees cover only $41.4\%$ of flow LVR under the constant $4.52$~bps control (yielding mean $\Delta H_t = -1.322$ token-1 per block in $[40,+\infty)$) and $22.1\%$ under the CEX volatility rule (where the average applied fee stays at $1.8$--$2.9$~bps in the tail, yielding $\Delta H_t = -1.571$ in $[40,+\infty)$). The on-chain DEX volatility rule widens fees more aggressively in stressed bins ($9.8$--$52.5$~bps), covering $84.2\%$ of high-gap flow LVR, yet still leaves net losses in every bin above $5$~bps while collecting minimal fees ($0.93$~bps) in the $62.6\%$ of blocks falling in $[0,2)$.
+
+Third, \emph{the price-gap rule aligns fee revenue with flow LVR across the entire gap distribution}. In panel (d) grey bars exceed amber bars in every single bin, so mean $\Delta H_t$ is positive even in the extreme $[40,+\infty)$ bin ($+0.033$ token-1/block, where the controller widens the mean applied fee to $70.46$~bps and holds mean flow LVR to $0.248$ versus $1.581$ under the constant control). Aggregated over $g_t\ge 10$~bps, fees cover $116.6\%$ of flow LVR. Two caveats apply. (i) The gap distribution shifts rightward ($n=7{,}933$ blocks with $g_t\ge 10$~bps versus $919$ under the constant fee): this is consistent with a wider inherited fee band permitting larger previous-close gaps, so bin populations are endogenous and not matched counterfactual blocks. (ii) This descriptive comparison within each policy does not isolate the controller's causal effect from endogenous changes in the state distribution; adequate fee coverage does not imply that stale quotes are eliminated.
+\end{revnewblock}
+
+\begin{revblock}
+Across all four fee rules, the raw opening gap $g_t$ is positively associated with contemporaneous ordinary LP flow LVR ($r = 0.528 \pm 0.073$, $\rho = 0.404 \pm 0.024$ under the constant $4.52$~bps control; $r = 0.351 \pm 0.049$, $\rho = 0.515 \pm 0.010$ under on-chain DEX volatility; $r = 0.560 \pm 0.058$, $\rho = 0.536 \pm 0.010$ under oracle-based CEX volatility; and $r = 0.307 \pm 0.036$, $\rho = 0.388 \pm 0.018$ under the price-gap controller). Crucially, under the constant and volatility rules, large opening gaps generate uncompensated excess gaps $B_t$ that remain strongly correlated with $Y_t$ ($r \in [0.396, 0.573]$, $\rho \in [0.470, 0.576]$). Under the price-gap controller, by contrast, the correlation between $B_t$ and $Y_t$ collapses close to zero ($r = 0.078 \pm 0.073$, $\rho = 0.071 \pm 0.015$). This is a descriptive diagnostic within each policy, not proof that the fee rule causally removes adverse selection.
+\end{revblock}
+
+\begin{revnewblock}
+\textit{How to read Table~\ref{tab:a12_signal_correlations}.} Correlations are computed within each seed across the $10{,}000$ evaluation blocks $[3000,13000)$, then averaged across the $N=10$ seeds (mean $\pm$ sample SD). The raw opening gap is positively associated with the subsequent block's accounting LVR residual under all four schedules, whereas the excess gap association falls from $r(B_t,Y_t)=0.573\pm 0.057$ under the constant control to $0.078\pm 0.073$ under price-gap fees. These are descriptive associations, not an out-of-sample forecasting test or proof that fees are a sufficient statistic for adverse selection. In particular, $B_t$ depends on the inherited fee, and both its distribution and endogenous execution outcomes differ across policies. Small Pearson and Spearman coefficients neither exclude nonlinear dependence nor identify a causal reduction in LVR. The final column provides a separate accounting ratio ($\sum \Delta\mathrm{Fee}_t / \sum Y_t$ across high-gap blocks $g_t\ge 10$~bps); correlations alone do not establish adequate compensation.
+\end{revnewblock}
+
+\begin{revblock}
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.98\linewidth]{images/jedc_a12_signal_lvr_diagnostics.pdf}
+  \caption{\rev{Opening absolute log price gap $g_t$ \revnew{(Equation~\eqref{eq:gap-raw})} vs.\ contemporaneous ordinary LP flow LVR residual $Y_t$ (amber bars, mean $\pm$ sample SD across seeds) and block fee flow $\Delta\mathrm{Fee}_t^{\mathrm{ord}}$ (grey bars) across all four fee schedules in Model~1 ($N=10$ paired evaluation seeds, window $[3000,13000)$, $100{,}000$ blocks per panel). Inset boxes report Pearson ($r$) and Spearman ($\rho$) correlations across seeds (mean $\pm$ sample SD) for both the raw gap $g_t$ and the excess gap $B_t$.}}
+  \label{fig:a12_signal_diagnostics}
+\end{figure}
+
+% Provenance: scripts/analysis/build_feller_paper_assets.py; archive jedc_revision_feller_v2_32w_20261124/reports/A12.
+\begin{table}[!htbp]
+  \centering
+  \caption{\rev{Block-level correlations between the confirmed opening log price gap $g_t$, the excess gap beyond the inherited fee band $B_t$, and the contemporaneous ordinary LP flow LVR residual $Y_t$ \revnew{(Equations~\eqref{eq:block-flows}, \eqref{eq:gap-raw} and \eqref{eq:gap-excess})} in Model~1 across all four fee schedules over $[3000,13000)$ ($N=10$ paired evaluation seeds, $10{,}000$ blocks/seed). Entries report the mean $\pm$ sample SD across seeds; the final column reports pooled fee coverage of LVR across all high-gap blocks ($g_t \ge 10$~bps).}}
+  \label{tab:a12_signal_correlations}
+  \footnotesize
+  \everymath{\medmuskip=0mu}
+  \setlength{\tabcolsep}{2.6pt}
+  \renewcommand{\arraystretch}{1.20}
+  \color{revblue}\input{tables/mechanism_a12_signal_correlations.tex}%
+\end{table}
+\end{revblock}
 
 \FloatBarrier
 \subsection{Cross-scenario outcome summary}
 \label{subsec:results_summary}
-We now summarize outcomes across all \((\text{model},\text{fee schedule})\) combinations using aggregated cross-scenario 
-figures. This presentation focuses on the paper's central 
-question: whether dynamic fees can offset block-time adverse selection without rendering the AMM uncompetitive, and how 
-the answer changes once liquidity provision becomes more strategic.
+\begin{revblock}
+We now summarize outcomes across all \(12\) \((\text{model},\text{fee schedule})\) combinations at the baseline block duration \(B=5\)~s across the \(N=10\) paired evaluation seeds over the evaluation window \([3000,13000)\). Comparing the fixed \(f_0 = 1\)~bp baseline against the three dynamic schedules across Models~0, 1, and 2 addresses the paper's central question: whether dynamic fees can offset adverse selection under block settlement without rendering the AMM uncompetitive, and how that incidence changes as liquidity provision becomes more concentrated and sensitive to latency.
 
 \paragraph{Hedged PnL across models and fee modes.}
+Figure~\ref{fig:pnl_heatmap} reports the hedged PnL by agent cohort over $[3000,13000)$ (token-1 numéraire, mean $\pm$ sample SD across seeds). Under the fixed \(1\)~bp benchmark, outcomes depend sharply on liquidity concentration. In Model~0, where all standing liquidity is passive and deployed over wide ranges, adverse selection is modest and passive LPs earn a small positive hedged PnL (\(+19.0\pm 1.6\)), while the priority arbitrageur captures \(+518.4\pm 39.3\) largely from stale quotes and noise trades. Once concentrated active LPs enter in Model~1, the static \(1\)~bp benchmark turns clearly unfavorable for standing liquidity: passive LPs are near break-even (\(-0.4\pm 0.2\)) and active LPs incur substantial losses (\(-41.4\pm 16.9\), for an ordinary LP total of \(-41.8\pm 17.1\)), while the arbitrageur extracts \(+79.4\pm 19.7\). The same pattern persists in Model~2 under static \(1\)~bp fees (\(-0.5\pm 0.3\) for passive LPs, \(-43.8\pm 16.8\) for active LPs), where the atomic Jiter (filtered for profitability) captures \(+5.4\pm 2.1\) and the arbitrageur earns \(+59.3\pm 15.9\).
 
-Figure~\ref{fig:pnl_heatmap} reports the final hedged PnL by cohort (token-1 numéraire). The static-fee benchmark remains
-unfavorable for standing liquidity in every model. Passive LP hedged PnL is negative in Model~0 (\(-108.8\pm 10.5\)),
-Model~1 (\(-63.7\pm 3.2\)), and Model~2 (\(-71.6\pm 6.9\)); when active LPs are present, they are substantially more
-exposed to adverse selection under static fees, with hedged PnL of \(-928.8\pm 12.2\) in Model~1 and
-\(-954.7\pm 39.3\) in Model~2. This establishes the baseline microstructure result at the aggregate level: a fixed fee
-does not compensate stale-quote losses, and concentration amplifies that exposure.
+Dynamic fees reshape these payoffs in ways that depend on both the fee signal and the LP cohort. In Model~0, the price-gap (``toxicity'') rule and the on-chain DEX volatility rule raise passive LP hedged PnL dramatically—to \(+584.8\pm 34.3\) and \(+457.7\pm 33.1\), respectively—while compressing arbitrageur profit from \(+518.4\pm 39.3\) down to \(+67.4\pm 4.6\) (price-gap) and \(+141.9\pm 8.7\) (DEX volatility); CEX volatility remains close to the static baseline (\(+28.7\pm 4.8\) for passive LPs, \(+515.2\pm 33.0\) for the arbitrageur). Once active LPs coexist with passive LPs in Model~1, the price-gap controller is the \emph{only} dynamic rule that turns both standing cohorts positive, delivering \(+8.4\pm 4.2\) for passive LPs and \(+125.4\pm 13.0\) for active LPs while cutting arbitrageur extraction by \(84\%\) (from \(+79.4\pm 19.7\) down to \(+12.7\pm 4.2\)). Both volatility rules leave passive LPs mildly positive (\(+5.6\pm 3.9\) under DEX volatility and \(+0.4\pm 0.3\) under CEX volatility) yet fail to rescue active LPs (\(-12.3\pm 12.2\) and \(-6.7\pm 6.2\)), showing that generic volatility proxies do not sufficiently compensate concentrated liquidity for realized stale-quote losses in this parameterization.
 
-Dynamic fees materially change these outcomes, but their incidence depends on both the fee signal and the liquidity cohort.
-In Model~0, every dynamic controller turns passive LP hedged PnL positive: toxicity delivers \(361.9\pm 30.2\),
-DEX-volatility delivers \(158.8\pm 7.1\), and CEX-volatility delivers \(87.3\pm 0.2\). Once active liquidity is introduced
-in Model~1, toxicity is the only rule that makes both standing LP cohorts positive, with \(77.1\pm 5.5\) for passive LPs
-and \(108.3\pm 0.0\) for active LPs. By contrast, the volatility-based rules leave passive LPs approximately break-even
-or mildly positive but keep active LPs negative (\(-602.5\pm 54.3\) under DEX volatility and \(-304.3\pm 23.3\) under
-CEX volatility), indicating that generic volatility signals do not compensate concentrated liquidity for the realized
-stale-quote losses in this configuration.
-
-In Model~2, where JIT liquidity is admitted, the toxicity controller no longer protects all standing liquidity. It leaves
-passive LPs slightly positive (\(18.3\pm 2.8\)) but active LPs slightly negative (\(-13.6\pm 8.0\)); the two volatility-based
-rules leave both standing cohorts negative or close to zero. The Jiter is neutral under static fees
-(\(0.0\pm 0.0\)) and profitable under dynamic fees, with the largest hedged PnL under toxicity (\(94.1\pm 13.7\), compared
-with \(35.3\pm 2.0\) under DEX volatility and \(44.0\pm 3.8\) under CEX volatility). The heatmap therefore supports a more
-qualified interpretation: dynamic fees can compensate standing liquidity for LVR by increasing fee income, especially
-when based on the toxicity signal, but the introduction of event-contingent JIT liquidity redirects part of the enlarged
-fee pool and prevents a uniform improvement for active LPs.
+In Model~2, where atomic JIT liquidity is admitted, the price-gap controller continues to suppress priority arbitrage (\(+8.0\pm 2.1\)), but JIT fee capture redirects a sizable share of the dynamic fee pool away from standing LPs: passive LP hedged PnL falls from \(+8.4\pm 4.2\) to \(+2.6\pm 1.6\) and active LP hedged PnL falls from \(+125.4\pm 13.0\) to \(+83.7\pm 3.8\), while the Jiter earns its highest profit under price-gap fees (\(+20.2\pm 4.6\), versus \(+9.3\pm 4.0\) under DEX volatility, \(+7.2\pm 3.1\) under CEX volatility, and \(+5.4\pm 2.1\) under static \(1\)~bp). Under the two volatility rules, JIT entry further deepens active LP losses (to \(-30.8\pm 10.6\) under DEX volatility and \(-12.0\pm 7.1\) under CEX volatility). Across all specifications, noise traders bear the net cost of swap fees and adverse selection transfers (negative PnL throughout), whereas the smart router remains slightly negative in Model~0 (\(-12.3\) to \(-5.2\)) and modestly positive in Models~1--2 (\(+3.1\) to \(+3.4\)).
+\end{revblock}
 
 
+% Provenance: scripts/analysis/build_feller_paper_assets.py; supplemental archive jedc_feller_supplemental_v1_20261124.
 \begin{figure}[!htbp]
   \centering
-  \includegraphics[width=\linewidth]{images/analysis/png/pnl_heatmap.png}
-  \caption{Final hedged PnL (token-1) across models and fee modes. Cells report mean \(\pm\) standard error across 100 seeds. 
-  Inactive cohorts (e.g., JIT in Models 0--1) are left blank.}
+  \includegraphics[width=\linewidth]{images/jedc_sec42_pnl_heatmap.pdf}
+  \caption{\rev{Hedged PnL increment over $[3000,13000)$ (token-1 numéraire) across Models~0--2 and all four fee schedules ($N=10$ paired evaluation seeds, mean $\pm$ sample SD). Inactive cohorts (Active LP in Model~0; JIT in Models~0--1) are left blank.}}
   \label{fig:pnl_heatmap}
 \end{figure}
 
+\begin{revblock}
 \paragraph{Competitiveness: DEX share.}
-The smart router trades off execution quality against fees, so higher endogenous fees can reduce AMM competitiveness. 
-Table~\ref{tab:routing_fee_summary} reports three routing-and-fee diagnostics used to evaluate this trade-off: 
-the smart-router DEX share, the cumulative fee value earned by standing LP cohorts, and the time-averaged taker fee. 
-The first diagnostic shows a systematic competitiveness cost. Static fees yield the highest DEX share in every model 
-(\(35.50\%\) in Model~0, \(39.11\%\) in Model~1, and \(38.53\%\) in Model~2), whereas dynamic controllers lower routed 
-DEX share to roughly \(22.77\%\)--\(27.94\%\). The toxicity rule produces the largest decline in routed flow, especially 
-in Model~0, consistent with its higher average fee level. The volatility-based rules preserve slightly more order flow 
-than toxicity, but they still remain well below the static benchmark. Importantly, the AMM remains economically relevant 
-in all configurations; dynamic fees reduce DEX share rather than eliminating routed flow. The improvement in LP protection 
-documented in Figure~\ref{fig:pnl_heatmap} is therefore achieved through a measurable, but partial, loss of competitiveness 
-rather than through a collapse in trading activity. It is worth noting, however, that the tracked DEX share should be seen 
-as a lower bound for the AMM's competitiveness, since the smart router is a simplified proxy for real-world routing logic 
-and may not capture all the nuances of how traders choose between venues in practice. For instance, a trader can choose to 
-swap on the DEX for other reasons beyond pure price and fee considerations, such as privacy, censorship resistance, or 
-simply as a part of a bigger strategy that involves on-chain interactions.
+The smart router trades off price impact against taker fees, so higher endogenous fees can reduce AMM competitiveness. Table~\ref{tab:routing_fee_summary} reports the smart router DEX share, standing LP fee revenues over $[3000,13000)$, and time-averaged taker fees across all \(12\) specifications. In Model~0, where pool depth is wide and shallow, static \(1\)~bp fees route \(22.80\pm 0.57\%\) of smart router orders to the DEX; elevating fees dynamically trims routed share moderately to \(19.90\pm 0.43\%\) under price-gap, \(17.91\pm 0.38\%\) under DEX volatility, and \(21.83\pm 0.41\%\) under CEX volatility. Introducing concentrated active liquidity in Models~1 and 2 deepens local quotes and raises static \(1\)~bp DEX share to \(30.12\pm 0.85\%\) (Model~1) and \(30.14\pm 0.79\%\) (Model~2). Crucially, in Models~1 and 2 the price-gap controller preserves almost the entire static \(1\)~bp participation rate—\(28.25\pm 0.70\%\) in Model~1 and \(27.83\pm 0.76\%\) in Model~2—because it keeps fees low in calm blocks and widens them selectively when opening price gaps appear. Under DEX volatility, fees in calm blocks dip below \(1\)~bp toward the \(0.5\)~bp floor, lifting smart router DEX share slightly above static \(1\)~bp (\(31.78\pm 0.63\%\) in Model~1 and \(31.88\pm 0.56\%\) in Model~2), while CEX volatility sits near \(29.1\%\)--\(29.2\%\). The AMM therefore remains economically competitive across every dynamic schedule, and the smart router share can be viewed as a conservative lower bound on real-world DEX competitiveness since practical traders may also route on-chain for composability or custody reasons.
 
-\paragraph{Fee levels and fee incidence across cohorts.}
-The remaining columns of Table~\ref{tab:routing_fee_summary} report the time-averaged taker fee and the corresponding 
-fee-incidence decomposition across passive and active standing LP cohorts. Toxicity is systematically the highest-fee 
-dynamic regime, reaching \(14.48\) bps in Model~0 and about \(11\)--\(12\) bps in Models 1 and Model 2. The DEX-volatility controller 
-is intermediate, at \(7.25\) bps in Model~0 and about \(4.40\)--\(5.22\) bps thereafter, while the CEX-volatility controller 
-remains close to \(5.3\) bps across all models. In Model~0, where all standing liquidity is passive, higher fees map almost 
-one-for-one into passive fee income: cumulative standing-LP fee value rises from \(54.7\pm0.2\) under static fees to 
-\(532.0\pm4.1\) under toxicity.
+\paragraph{Fee levels, fee incidence, and arbitrage frequency.}
+Table~\ref{tab:routing_fee_summary} also highlights how liquidity depth feeds back into endogenous fee levels and cohort fee incidence. In Model~0, shallow wide-range liquidity allows larger price excursions per swap, driving average fees to \(23.57\pm 1.49\)~bps under price-gap and \(16.88\pm 1.03\)~bps under DEX volatility, and lifting passive LP fee revenues from \(25.91\pm 1.01\) (static \(1\)~bp) to \(591.77\pm 34.24\) and \(464.87\pm 33.41\) token~1. In Models~1 and 2, deeper concentrated liquidity dampens endogenous pool price swings, so average dynamic fees settle much lower: \(4.43\pm 0.49\)~bps (Model~1) and \(3.96\pm 0.36\)~bps (Model~2) under price-gap, versus \(1.31\)--\(1.52\)~bps under the two volatility rules. When passive and active LPs coexist, active LPs collect over \(90\%\) of standing LP fee revenue (\(250.05\pm 31.79\) of \(259.84\pm 35.64\) in Model~1 price-gap; \(205.94\pm 25.50\) of \(210.03\pm 26.87\) in Model~2 price-gap). Yet higher fee revenue alone does not guarantee positive hedged PnL: under both volatility rules, active LPs earn over \(100\) token~1 in fees in Model~1 while remaining unprofitable because fees fail to rise specifically during stale-quote episodes.
 
-Once passive and active liquidity coexist, the fee distribution becomes highly asymmetric. In Models~1 and~2, the active 
-cohort receives the dominant share of dynamic fee income, especially under toxicity, where cumulative standing-LP fee value 
-rises to \(1524.1\pm92.2\) in Model~1 and \(1303.8\pm9.2\) in Model~2. This comparison is important because it shows that
-large fee revenues do not, by themselves, establish that adverse-selection losses have fallen. Under both volatility-based
-rules, active LPs collect substantial fees yet remain strongly negative in hedged PnL terms (Figure~\ref{fig:pnl_heatmap}).
-What matters is not only charging more, but charging more precisely in states associated with stale-quote risk. In Model~1,
-toxicity is the only specification that simultaneously raises the fee wedge and moves active LP hedged PnL into positive
-territory; in Model~2, after JIT liquidity is admitted, the same controller leaves passive LPs slightly positive but active
-LPs approximately break-even or mildly negative. The aggregate message is therefore two-sided: dynamic fees can compensate
-LPs for LVR through additional fee income, but the signal design and the presence of strategic, latency-sensitive liquidity
-determine who receives that compensation.
+Table~\ref{tab:arb_detailed} corroborates this adaptive mechanism through block-level arbitrage outcomes over the full \(13{,}000\)-block horizon. In Model~0, executed arbitrages drop from \(7{,}789\pm 124\) under static \(1\)~bp to \(6{,}766\pm 108\) under price-gap and \(6{,}244\pm 92\) under DEX volatility. In Models~1 and 2, deeper active liquidity already lowers static \(1\)~bp arbitrage frequency to \(4{,}499\pm 297\) and \(4{,}493\pm 298\) blocks; switching to price-gap fees cuts executed arbitrages by a further \(38\%\) in Model~1 (to \(2{,}795\pm 191\), with \(10{,}205\pm 191\) ``No Arb'' blocks) and \(44\%\) in Model~2 (to \(2{,}525\pm 184\), with \(10{,}475\pm 184\) ``No Arb'' blocks). By contrast, CEX volatility reduces arbitrage only marginally (\(4{,}259\) and \(4{,}249\)), and DEX volatility actually records slightly more executed arbitrages than static \(1\)~bp (\(4{,}638\) and \(4{,}593\)) because its floor (\(0.5\)~bps) narrows the no-arbitrage band during low-volatility intervals. Profitability rejections (\(\text{Arb Rej}\)) are negligible throughout (\(\le 0.5\) blocks per \(13{,}000\)). Comparing Models~1 and 2 confirms that the erosion of standing LP profits under JIT stems from fee redistribution toward the Jiter rather than from increased arbitrage frequency.
+\end{revblock}
 
+% Provenance: scripts/analysis/build_feller_paper_assets.py; supplemental archive jedc_feller_supplemental_v1_20261124.
 \begin{table}[!htbp]
   \centering
-  \scriptsize
-  \renewcommand{\arraystretch}{1.12}
-  \caption{Routing and fee outcomes across model specifications and fee schedules. The reported diagnostics are the smart-router DEX share, cumulative fee value, and time-averaged taker fee. Entries are means \(\pm\) standard errors across 100 independent seeds. DEX share is measured as the percentage of smart-router trades routed to the AMM; passive, active, and total fee values are cumulative token-1 fee revenues for the displayed standing LP cohorts, with total equal to passive plus active fees; average taker fees are reported in basis points. Static rows use the fixed baseline fee \(f_0=1\) bp.}
+  \footnotesize
+  \everymath{\medmuskip=1mu}
+  \setlength{\tabcolsep}{3.6pt}
+  \renewcommand{\arraystretch}{1.16}
+  \caption{\rev{Routing and fee outcomes across Models~0--2 and all four fee schedules over the evaluation window $[3000,13000)$ ($B=5$~s, $N=10$ paired evaluation seeds, mean $\pm$ sample SD). DEX share is the percentage of executed smart router orders routed to the AMM; passive, active, and total fee values are end-of-block token-1 fee flows over $[3000,13000)$ for standing LP cohorts (total equals passive plus active); average taker fees are reported in basis points. Static rows use the fixed baseline fee \(f_0=1\)~bp.}}
   \label{tab:routing_fee_summary}
   \resizebox{\textwidth}{!}{%
-  \begin{tabular}{llccccc}
-    \toprule
-    \textbf{Model} & \textbf{Fee mode} & \textbf{DEX share (\%)} & \textbf{Passive fees} & \textbf{Active fees} & \textbf{Total fees} & \textbf{Avg. fee (bps)} \\
-    \midrule
-    Model~0 & Static & \(35.50\pm 0.30\) & \(54.71\pm 0.19\) & \multicolumn{1}{c}{--} & \(54.71\pm 0.19\) & \(1.00\) (fixed) \\
-    Model~0 & Toxicity & \(22.77\pm 0.19\) & \(531.99\pm 4.06\) & \multicolumn{1}{c}{--} & \(531.99\pm 4.06\) & \(14.48\pm 0.08\) \\
-    Model~0 & Volatility (DEX) & \(23.85\pm 0.42\) & \(325.14\pm 11.96\) & \multicolumn{1}{c}{--} & \(325.14\pm 11.96\) & \(7.25\pm 0.16\) \\
-    Model~0 & Volatility (CEX) & \(25.05\pm 0.46\) & \(247.47\pm 0.59\) & \multicolumn{1}{c}{--} & \(247.47\pm 0.59\) & \(5.33\pm 0.02\) \\
-    \midrule
-    Model~1 & Static & \(39.11\pm 0.16\) & \(19.55\pm 0.03\) & \(208.99\pm 2.92\) & \(228.53\pm 2.89\) & \(1.00\) (fixed) \\
-    Model~1 & Toxicity & \(26.11\pm 0.57\) & \(176.04\pm 8.09\) & \(1348.07\pm 84.13\) & \(1524.11\pm 92.22\) & \(11.72\pm 0.15\) \\
-    Model~1 & Volatility (DEX) & \(27.87\pm 0.67\) & \(97.49\pm 0.75\) & \(570.81\pm 9.73\) & \(668.30\pm 10.48\) & \(5.22\pm 0.14\) \\
-    Model~1 & Volatility (CEX) & \(27.25\pm 0.61\) & \(94.16\pm 5.23\) & \(950.92\pm 10.97\) & \(1045.09\pm 16.20\) & \(5.36\pm 0.01\) \\
-    \midrule
-    Model~2 & Static & \(38.53\pm 0.39\) & \(20.63\pm 1.83\) & \(196.85\pm 1.12\) & \(217.47\pm 0.71\) & \(1.00\) (fixed) \\
-    Model~2 & Toxicity & \(26.45\pm 1.04\) & \(103.05\pm 4.70\) & \(1200.77\pm 4.53\) & \(1303.82\pm 9.23\) & \(11.01\pm 0.07\) \\
-    Model~2 & Volatility (DEX) & \(27.94\pm 0.23\) & \(66.54\pm 4.11\) & \(495.62\pm 1.88\) & \(562.16\pm 2.23\) & \(4.40\pm 0.12\) \\
-    Model~2 & Volatility (CEX) & \(26.53\pm 0.27\) & \(82.41\pm 0.25\) & \(854.24\pm 11.71\) & \(936.65\pm 11.97\) & \(5.31\pm 0.02\) \\
-    \bottomrule
-  \end{tabular}%
+  \color{revblue}\input{tables/mechanism_sec42_routing.tex}%
   }
 \end{table}
 
@@ -1874,97 +1937,220 @@ LVR-to-fee ratio over the JIT holding window and a higher fee level in the very 
 
 \fi
 
+% Provenance: scripts/analysis/build_feller_paper_assets.py; supplemental archive jedc_feller_supplemental_v1_20261124.
 \begin{table}[!htbp]
-    \centering
-    \caption{Arbitrage-related metrics reported as (mean, standard deviation) across simulation runs for the baseline parameterization in Table~\ref{tab:common_params}. “Arb Exec” denotes the number of executed arbitrage trades, “No Arb” the number of instances in which arbitrage was infeasible because prices lay within the no-arbitrage band, and “Arb Rej” the number of arbitrage attempts rejected by the profitability filter.}
-    \label{tab:arb_detailed}
-    % Resizebox is crucial here because 13 columns is too wide for standard text width
-    \resizebox{\textwidth}{!}{%
-        \begin{tabular}{l cccc cccc cccc}
-            \toprule
-            & \multicolumn{4}{c}{\textbf{Arb Exec}} & \multicolumn{4}{c}{\textbf{No Arb}} & \multicolumn{4}{c}{\textbf{Arb Rej}} \\
-            \cmidrule(lr){2-5} \cmidrule(lr){6-9} \cmidrule(lr){10-13}
-            \textbf{Model} & static & vol dex & vol cex & toxicity & static & vol dex & vol cex & toxicity & static & vol dex & vol cex & toxicity \\
-            \midrule
-            Model 0 & 9020, 75 & 5892, 60 & 6360, 86 & 5843, 104 & 3980, 75& 7108, 59& 6640, 86& 7157, 104& 0.10, 0.30& 0.04, 0.20& 0.10,0.30& 0.06, 0.24\\
-            Model 1 & 8696, 62& 6008, 65& 6360, 86& 5529, 97& 4304, 62& 6992, 65& 6640, 86& 7471, 97& 0.16, 0.36& 0.06, 0.23& 0.10, 0.30& 0.12, 0.32\\
-            Model 2 & 8680, 62& 6025, 61& 6092, 74& 5518, 99& 4319, 62& 6975, 61& 6908, 73& 7482, 99& 0.08, 0.27& 0.06, 0.23& 0.04, 0.19& 0.10, 0.36\\
-            \bottomrule
-        \end{tabular}%
-    }
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{6.5pt}
+  \renewcommand{\arraystretch}{1.16}
+  \color{revblue}
+  \caption{\rev{Arbitrage metrics over the full $13{,}000$-block horizon reported as $\text{mean}\pm\text{sample SD}$ across the $N=10$ paired evaluation seeds ($B=5$~s). ``Arb Exec'' denotes the number of executed arbitrage trades, ``No Arb'' the number of blocks in which arbitrage was infeasible because prices lay within the no-arbitrage band, and ``Arb Rej'' the number of arbitrage attempts rejected by the profitability filter.}}
+  \label{tab:arb_detailed}
+  \resizebox{\textwidth}{!}{%
+  \color{revblue}\input{tables/mechanism_sec42_arb.tex}%
+  }
 \end{table}
 
 
 \FloatBarrier
+\begin{revblock}
+\subsection{\rev{Mechanism decomposition: fee levels, demand elasticity, and market structure}}
+\label{subsec:revision_experiments}
+\label{sec:mechanism}
+
+While Section~\ref{subsec:results_summary} contrasts the three dynamic controllers against the fixed $f_0 = 1$~bp baseline across Models~0--2, a rigorous mechanism evaluation requires separating fee level effects (simply charging a higher average fee) from dynamic timing effects and testing robustness across demand elasticity, JIT entry, LP composition, and external CEX impact. We execute a controlled $726$-trajectory ($1{,}006$-membership) campaign under the same unified experimental protocol:
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{Heston discretization:} Reference CEX variance and log price paths follow the parameters in Table~\ref{tab:common_params} (Section~\ref{subsec:cex}), integrated with Andersen's Quadratic Exponential martingale-corrected scheme at $128$ substeps per second.
+  \item \textbf{Synchronized common random numbers:} Primitive random draws for Heston shocks, arrival counts, trade notionals, LP widths, and mempool ordering are synchronized by block and micro-step across independent substreams so that counterfactual fee schedules and JIT regimes share compatible exogenous inputs within a given model and seed. In the elastic demand experiment, noise intensities and resulting event sets differ endogenously; common random inputs do not imply identical noise arrivals or identical market paths.
+  \item \textbf{Flow accounting, cohort separation, and stationarity checks:} All flow metrics ($\Delta\mathrm{Fee}$, flow LVR residual $Y = \Delta\mathrm{Fee} - \Delta H$, and hedged PnL increment $\Delta H$) are accumulated strictly after burn-in over $[T_{\mathrm{skip}}, T) = [3000, 13000)$ ($10{,}000$ blocks per run), with ordinary standing LPs (passive plus active) tracked separately from exogenous initialization liquidity and the JIT searcher. Exact cohort conservation ($\Delta H = \Delta\mathrm{Fee} - Y - C_{\mathrm{flash}}$) holds to $\le 9.1\times 10^{-13}$ token~1 across all trajectories. As an internal transience diagnostic, splitting $[3000,13000)$ into four equal $2{,}500$-block quarters reveals no systematic drift (e.g.\ in Model~1 under price-gap fees, quarterly mean $\Delta H^{\mathrm{ord}} = [35.3, 32.5, 33.0, 33.0]$ token~1, quarter~4 minus quarter~1 $= -2.3\pm 7.4$, MCSE $2.3$).
+  \item \textbf{Separate calibration and paired inference:} Matched constant controls are calibrated and frozen on two dedicated calibration seeds before evaluation on $N=10$ disjoint paired evaluation seeds. Tables report the mean $\pm$ sample standard deviation across seeds, supplemented in the text by paired Monte Carlo standard errors ($\mathrm{MCSE}=\mathrm{SD}/\sqrt{10}$) and counts of seeds with positive gains.
+\end{enumerate}
+
+For example, starting two policies with the same random seed gives the same initial sequence, but an extra agent decision in one run can consume the number intended for the next market shock. The other run then uses a different shock despite its identical seed. The synchronized protocol avoids this shift by assigning inputs to named components and event identities: an additional agent draw does not move the market shock sequence. It aligns the declared exogenous inputs, not the endogenous trading outcomes.
+
+\subsubsection{\rev{Static fee grid and matched dynamic comparison}}
+\label{subsubsec:a05_static_grid}
+
+A natural question is whether the positive hedged PnL achieved by dynamic controllers stems from dynamic timing or merely from charging a higher average fee than $f_0 = 1$~bp. To separate these channels, Table~\ref{tab:a05_static_vs_dynamic} and Figure~\ref{fig:a05_joint_model1} compare a grid of six static fees ($1, 5, 10, 15, 30, 100$~bps, spanning standard concentrated liquidity fee tiers), the three dynamic controllers under frozen baseline gains ($k_\sigma = 1.0$, $k_{\mathrm{tox}} = 5\times 10^{-4}$), and three \textbf{matched constant fee controls} over $[3000,13000)$ ($240$ evaluation runs across Model~0 and Model~1). \end{revblock}\begin{revnewblock}Each control is a constant fee equal to the time-averaged fee realized by the corresponding dynamic rule on the two calibration seeds, frozen prior to evaluation ($1.48$, $1.64$ and $4.52$~bps in Model~1 for the CEX volatility, DEX volatility and price-gap rules, respectively; $1.48$, $16.19$ and $22.39$~bps in Model~0). Because the ten evaluation seeds are disjoint from the calibration seeds, the average fee realized by a dynamic rule in evaluation can differ slightly from its frozen control; for the price-gap rule in Model~1 it is slightly \emph{lower} ($4.43$ versus $4.52$~bps), so its advantage cannot be attributed to a higher average fee.\end{revnewblock}\begin{revblock}
+
+% Provenance: scripts/analysis/build_feller_paper_assets.py; archive jedc_revision_feller_v2_32w_20261124/reports/A05-E.
+\begin{table}[!htbp]
+  \centering
+  \footnotesize
+  \everymath{\medmuskip=1mu}
+  \setlength{\tabcolsep}{3.5pt}
+  \renewcommand{\arraystretch}{1.15}
+  \caption{\rev{Static fee grid, dynamic schedules, and matched constant fee controls over $[3000,13000)$ ($N=10$ paired evaluation seeds).} \revnew{Avg.\ fee is the time-averaged applied fee; DEX share is the fraction of executed smart router orders routed to the AMM. $\Delta\mathrm{Fee}^{\mathrm{ord}}$, $Y^{\mathrm{ord}}$ and $\Delta H^{\mathrm{ord}}$ are the window flows of Equation~\eqref{eq:window-flows} for ordinary standing LPs, in token-1 units; the hedged PnL column reports mean $\pm$ sample SD across seeds, while the other columns report means. The last two columns split $\Delta H^{\mathrm{ord}}$ into passive and active LPs.}}
+  \label{tab:a05_static_vs_dynamic}
+  \resizebox{\textwidth}{!}{%
+  \color{revred}\input{tables/mechanism_static_grid.tex}%
+  }
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{images/jedc_a05_joint_Model1.pdf}
+  \caption{\rev{Joint frontier of ordinary LP hedged PnL increment $\Delta H^{\mathrm{ord}}$ and smart router DEX execution share across the static fee grid ($1$--$100$~bps), dynamic rules, and matched constant fee controls in Model~1 ($N=10$ paired evaluation seeds, window $[3000,13000)$).} \revnew{Panel (a) shows the full static grid; the dashed rectangle marks the low-fee region magnified in panel (b), where every policy is labelled directly. Error bars show $\pm 1$ sample SD across seeds in both dimensions. Filled diamonds: dynamic rules; open squares: their matched constant controls (same colour); open circles joined by the dashed line: static grid.}}
+  \label{fig:a05_joint_model1}
+\end{figure}
+\end{revblock}
+
+\begin{revnewblock}
+\textit{Reading Table~\ref{tab:a05_static_vs_dynamic} and Figure~\ref{fig:a05_joint_model1}.} The static grid traces a steep trade-off between LP profitability and competitiveness against the CEX. In Model~1, raising the constant fee from $1$ to $5$~bps turns $\Delta H^{\mathrm{ord}}$ from $-41.8\pm 17.1$ to $+127.7\pm 10.9$ while more than halving the smart router's DEX share (from $30.1\%$ to $12.7\%$); at $100$~bps, $\Delta H^{\mathrm{ord}}$ reaches $+2{,}933.9\pm 132.3$ while the AMM executes only $1.0\%$ of smart router flow. Two features of Table~\ref{tab:a05_static_vs_dynamic} show that this monotone profitability rests on inelastic noise demand rather than reduced adverse selection. First, flow LVR $Y^{\mathrm{ord}}$ rises modestly across the static grid ($117.7$ to $144.4$ between $1$ and $30$~bps, and $161.2$ at $100$~bps): higher static fees do not eliminate adverse selection; they harvest more revenue from captive uninformed flow. Second, in Model~0, where standing liquidity is passive and wide, flow LVR is an order of magnitude smaller ($5.6$--$7.6$), so even $1$~bp yields positive $\Delta H^{\mathrm{ord}}$ ($+19.0\pm 1.6$): stale-quote loss is primarily a problem of concentrated liquidity.
+
+Against this backdrop, the dynamic rules occupy distinct positions in Figure~\ref{fig:a05_joint_model1}(b). The \emph{price-gap rule} Pareto-dominates both the static $5$~bps point and its own frozen $4.52$~bps constant control: it retains nearly the DEX share of the $1$~bp fee ($28.3\%$ versus $30.1\%$) while earning $\Delta H^{\mathrm{ord}} = +133.8 \pm 16.3$, compared with $+127.7$ at $5$~bps ($12.7\%$ DEX share) and $+109.7 \pm 11.3$ under the $4.52$~bps control ($13.7\%$ DEX share). The paired gain over the frozen control is $+24.1 \pm 20.1$ token~1 (MCSE $6.3$, positive in $9/10$ seeds), decomposed into $+18.0 \pm 17.0$ for active LPs and $+6.1 \pm 3.8$ for passive LPs, alongside a paired DEX share gain of $+14.6 \pm 1.2$~pp ($10/10$ seeds). Consistent with Section~\ref{sec:stylized}, this surplus comes from higher adaptive fee revenue ($+27.6$ token~1, driven by arbitrageurs and smart routers while noise traders pay less), partially offset by a $+3.5$ token-1 flow LVR difference. The \emph{volatility rules} settle at low average fees in Model~1 ($1.40$ and $1.52$~bps) and remain slightly unprofitable ($-6.3\pm 6.1$ and $-6.7\pm 13.0$). Oracle-based CEX volatility delivers a modest paired gain over its $1.48$~bps control ($+8.6\pm 10.0$, MCSE $3.2$, $8/10$ positive; DEX share $+3.4$~pp), whereas on-chain DEX volatility is indistinguishable in PnL from its $1.64$~bps control ($+0.8\pm 11.9$, MCSE $3.8$, $5/10$ positive; DEX share $+7.1$~pp). In Model~0, where passive ranges are wider, both price-gap ($23.57$~bps, $19.9\%$ DEX share, $\Delta H^{\mathrm{ord}} = +584.8\pm 34.3$) and DEX volatility ($16.88$~bps, $17.9\%$, $+457.7\pm 33.1$) strongly beat their frozen controls (paired gains $+139.0\pm 36.0$, MCSE $11.4$, $10/10$ positive; and $+128.3\pm 27.6$, MCSE $8.7$, $10/10$ positive), while price-gap also Pareto-dominates static $30$~bps ($+570.0$, $7.2\%$ share); CEX volatility shows no gain ($-2.1\pm 4.4$, $2/10$ positive).
+
+In summary, with inelastic noise demand, higher static fees restore positive ordinary LP $\Delta H^{\mathrm{ord}}$ in Model~1, so the $1$~bp baseline alone is insufficient. The price-gap rule improves both mean profit and smart DEX share relative to its calibrated constant control (at a slightly lower evaluation mean fee), whereas higher static fees earn more profit only by sacrificing almost all smart router participation. Neither dominance across the full grid nor a pure timing effect at equal evaluation mean fees is established.
+\end{revnewblock}
+
+\begin{revblock}
+\subsubsection{\rev{Demand mix sensitivity, fee incidence by payer, and elastic noise flow}}
+\label{subsubsec:a06_demand_elasticity}
+
+\end{revblock}\begin{revnewblock}
+Because static fees of $30$--$100$~bps appear monotonically profitable when noise traders are completely insensitive to fees, we next test how fee performance depends on two demand assumptions. First, a $420$-cell experiment varies the arrival mix $\lambda_{\mathrm{smart}}\!:\!\lambda_{\mathrm{noise}} \in \{3\!:\!1,\,1\!:\!1,\,1\!:\!3\}$ (noise share $q \in \{0.25, 0.50, 0.75\}$) while holding total taker arrival intensity fixed at $0.32\text{ s}^{-1}$. Second, at the baseline $1\!:\!1$ mix, a $70$-cell experiment makes noise participation elastic to fees according to Equation~\eqref{eq:noise-elastic}, with three elasticity levels: $\kappa = 0$ (inelastic baseline), $\kappa = \ln 2/9 \approx 0.077\text{ bps}^{-1}$ (noise arrivals halve when the fee rises from $1$ to $10$~bps), and $\kappa = \ln 10/9 \approx 0.256\text{ bps}^{-1}$ (noise arrivals fall to one tenth at $10$~bps). Table~\ref{tab:a06_demand_elasticity} reports the Model~1 results over $[3000,13000)$ across $N=10$ paired seeds, together with ordinary LP fee incidence by payer class.
+\end{revnewblock}\begin{revblock}
+
+% Provenance: scripts/analysis/build_feller_paper_assets.py; archive jedc_revision_feller_v2_32w_20261124/reports/{A06a,A06b}.
+\begin{table}[!htbp]
+  \centering
+  \caption{\rev{Demand boundary conditions in Model~1 over blocks $[3000,13000)$ ($N=10$ paired evaluation seeds).} \revnew{Panel A varies the smart router to noise trader arrival ratio under inelastic noise flow; Panel B introduces elastic noise participation (Equation~\eqref{eq:noise-elastic}) at the baseline $1\!:\!1$ mix. ``Constant $4.52$~bps'' is the matched constant control of the price-gap rule calibrated on a separate sample. Flow columns are defined as in Table~\ref{tab:a05_static_vs_dynamic}; the hedged PnL column reports mean $\pm$ sample SD. The last column decomposes ordinary LP fee revenue by the class of taker who paid it (noise / arbitrageur / smart router). $^{\dagger}$Because the elasticity is anchored at $1$~bp, noise participation under the static $1$~bp reference fee is unaffected by $\kappa$, and the inelastic row is reused.}}
+  \label{tab:a06_demand_elasticity}
+  \footnotesize
+  \everymath{\medmuskip=0mu}
+  \setlength{\tabcolsep}{1.8pt}
+  \renewcommand{\arraystretch}{1.16}
+  \color{revred}\input{tables/mechanism_demand.tex}%
+\end{table}
+\end{revblock}
+
+\begin{revnewblock}
+\textit{Arrival mix and fee incidence (Panel A).} Standing LP hedged PnL increases with the noise flow share under every schedule, because noise traders pay fees without trading on stale quotes. The fee incidence column clarifies who pays ordinary LPs: at the baseline $1\!:\!1$ mix under the constant $4.52$~bps control, $55\%$ of ordinary LP fee revenue comes from noise traders, $40\%$ from priority arbitrageurs and $5\%$ from the smart router; under price-gap fees, the burden shifts away from noise traders ($46\%$) toward arbitrageurs ($45\%$) and routers ($9\%$). Router contributions remain modest because priority arbitrage pins the pool near the no-arbitrage boundary, so a router comparing AMM quotes inclusive of fees against the frictionless CEX routes to the AMM primarily when intra-block noise flow shifts the pool price favourably. In the router-heavy $3\!:\!1$ mix ($q=0.25$), the two volatility rules are clearly unprofitable ($-44.8$ and $-28.8$), whereas both constant $4.52$~bps ($+38.7\pm 10.2$) and price-gap ($+50.3\pm 7.9$) remain positive. The paired price-gap advantage over the frozen constant grows monotonically with noise share: $+11.6\pm 12.6$ (MCSE $4.0$, $8/10$ positive) at $3\!:\!1$, $+24.1\pm 20.1$ (MCSE $6.3$, $9/10$) at $1\!:\!1$, and $+51.2\pm 27.6$ (MCSE $8.7$, $10/10$) at $1\!:\!3$, while DEX share stays roughly twice as large ($27.3\%$--$29.4\%$ versus $12.7\%$--$14.8\%$). In Model~0 (not tabulated), the price-gap advantage is likewise positive across all three mixes, including router-heavy $3\!:\!1$ ($+29.7\pm 15.7$, MCSE $5.0$, $9/10$ positive), baseline $1\!:\!1$ ($+139.0\pm 36.0$, $10/10$), and noise-heavy $1\!:\!3$ ($+341.3\pm 51.7$, $10/10$). By contrast, static $100$~bps extracts $91\%$--$95\%$ of its ordinary LP fees from noise traders while executing only $0.7\%$--$1.0\%$ of smart router orders---an artefact of holding uninformed demand completely insensitive to fees.
+
+% Figure provenance: scripts/analysis/build_feller_paper_assets.py;
+% archive: abm_results/scenarios/jedc_revision_feller_v2_32w_20261124/reports/A06b; seeds 22001..22010.
+% Reproduce: python -m scripts.analysis.build_feller_paper_assets
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{images/jedc_a06b_noise_elasticity.pdf}
+  \caption{\revnew{Noise participation sensitive to fees in Model~1 with JIT disabled, baseline smart/noise arrival mix $1\!:\!1$, and evaluation window $[3000,13000)$. Panels show (a) ordinary LP hedged PnL, (b) its paired difference between the price-gap rule and the calibrated constant $4.52$~bps control, and (c) observed noise arrivals in $[3000,13000)$. Inelastic, moderate and strong sensitivity correspond to $\kappa=0$, $\ln(2)/9$ and $\ln(10)/9$~bps$^{-1}$: the latter two imply expected noise intensities at $10$~bps equal to $50\%$ and $10\%$ of the intensity at $1$~bp. Points are means over $N=10$ paired evaluation seeds; bars show $\pm 1$ sample SD, computed from within-seed differences in panel (b). Greater sensitivity compresses absolute PnL sharply, while the paired price-gap advantage remains positive across all three levels. The constant control is frozen from initial calibration, not re-optimized under elastic demand.}}
+  \label{fig:a06b_noise_elasticity}
+\end{figure}
+
+\textit{Elastic noise flow (Table~\ref{tab:a06_demand_elasticity}, Panel B, and Figure~\ref{fig:a06b_noise_elasticity}).} Introducing noise arrivals sensitive to fees compresses absolute profitability sharply under both policies because fee revenue drops while accounting flow LVR barely moves. Under price-gap fees, fee revenue falls from $259.8$ to $209.8$ and $164.1$ token~1 across inelastic, moderate and strong sensitivity, while flow LVR changes only from $126.0$ to $122.8$ and $121.6$; consequently, $\Delta H^{\mathrm{ord}}$ contracts by $68.2\%$, from $+133.8\pm 16.3$ to $+87.0\pm 10.8$ and $+42.6\pm 5.5$. Under the constant $4.52$~bps control, $\Delta H^{\mathrm{ord}}$ drops even more steeply in relative terms---from $+109.7\pm 11.3$ to $+76.4\pm 10.7$ and $+24.0\pm 9.0$ ($-78.1\%$)---as noise arrivals over $[3000,13000)$ fall from $7{,}965$ to $6{,}089$ and $3{,}251$ (versus $7{,}965$, $6{,}428$ and $4{,}521$ under price-gap fees). Because the price-gap rule keeps fees low in calm blocks (mean applied fee $4.12$--$4.43$~bps, median much lower), it retains significantly more uninformed arrivals under strong fee sensitivity. As a result, the paired advantage over the frozen constant varies non-monotonically across the three elasticity levels---$+24.1\pm 20.1$ (MCSE $6.3$, $9/10$ positive), $+10.6\pm 15.1$ (MCSE $4.8$, $7/10$), and $+18.6\pm 5.6$ (MCSE $1.8$, $10/10$ positive)---rebounding in precision at strong sensitivity while smart DEX share stays stable near $28.3\%$--$28.5\%$ versus $13.3\%$--$13.7\%$ (note that stable conditional router share does not mean total trading volume is preserved, since noise arrivals shrink substantially). We stress that the elastic campaign compares price-gap, its frozen $4.52$~bps control and static $1$~bp; we did not re-optimize the full static grid ($10$--$100$~bps) under elastic demand, so we claim only that the high static fee revenues of Table~\ref{tab:a05_static_vs_dynamic} rely on inelastic uninformed demand.
+\end{revnewblock}
+
+\begin{revblock}
+\FloatBarrier
+\subsubsection{\rev{Paired JIT counterfactuals, LP composition, and CEX price impact}}
+\label{subsubsec:a07_a08_a09}
+
+\end{revblock}\begin{revnewblock}
+Finally, we examine three structural sensitivity dimensions over the evaluation window $[3000,13000)$ across all $N=10$ paired evaluation seeds: the entry of a JIT searcher funded via flash loans ($60$ cells, Table~\ref{tab:a07_jit_counterfactual}), the composition of the standing LP population ($100$ cells), and the presence of permanent CEX price impact ($40$ cells, Table~\ref{tab:a08_a09_long} and Figure~\ref{fig:a08_a09_combined}).
+\end{revnewblock}\begin{revblock}
+
+% Provenance: scripts/analysis/build_feller_paper_assets.py; archive jedc_revision_feller_v2_32w_20261124/reports/A07.
+\begin{table}[!htbp]
+  \centering
+  \caption{\rev{Paired JIT counterfactuals in Model~1 over $[3000,13000)$ ($N=10$ paired evaluation seeds).} \revnew{Each fee schedule is simulated on identical paired seeds with the Jiter disabled (``JIT off'') and enabled (``JIT on''). The paired JIT effect is the mean $\pm$ sample SD across seeds of $\Delta H^{\mathrm{ord}}_{\mathrm{on}} - \Delta H^{\mathrm{ord}}_{\mathrm{off}}$, split into its passive and active components. Jiter $\Delta H$ is the hedged PnL of the JIT searcher net of flash loan costs, the seventh column reports its share of total pool fee revenue, and the final column reports smart router DEX execution share (JIT off / JIT on).}}
+  \label{tab:a07_jit_counterfactual}
+  \footnotesize
+  \everymath{\medmuskip=0mu}
+  \setlength{\tabcolsep}{3.5pt}
+  \renewcommand{\arraystretch}{1.18}
+  \color{revred}\input{tables/mechanism_jit.tex}%
+\end{table}
+\end{revblock}
+
+\begin{revnewblock}
+\widowpenalty=10000
+\textit{JIT entry (Table~\ref{tab:a07_jit_counterfactual}).} Enabling the Jiter reduces ordinary LP hedged PnL under every fee schedule, and the monetary loss grows sharply with the fee level: $-23.9 \pm 5.2$ (MCSE $1.6$) under the constant $4.52$~bps control ($+109.7 \to +85.9$), $-47.6 \pm 12.8$ (MCSE $4.0$) under the price-gap rule ($+133.8 \to +86.3$), and $-1{,}522.5 \pm 122.6$ under static $100$~bps ($+2{,}933.9 \to +1{,}411.4$), where the Jiter captures $47.3\%$ of total pool fee revenue (versus $6.7\%$ and $6.8\%$ under constant $4.52$~bps and price-gap fees). As already visible in Figure~\ref{fig:pnl_heatmap}, the loss falls predominantly on concentrated active LPs ($-23.0$, $-41.7$, and $-1{,}505.1$), whose positions overlap the exact tick targeted by the Jiter.
+
+Crucially, this asymmetric leakage has a decisive quantitative consequence for the relative comparison between price-gap and constant fees. Because the price-gap rule raises fees precisely in stressed blocks where JIT entry is most lucrative, enabling JIT shrinks the paired ordinary LP PnL advantage of price-gap over the constant $4.52$~bps control from $G_{\mathrm{off}} = +24.1 \pm 20.1$ (MCSE $6.3$, $9/10$ positive) down to $G_{\mathrm{on}} = +0.4 \pm 13.7$ token~1 (MCSE $4.3$, $6/10$ positive)---a paired erosion of $E = G_{\mathrm{off}} - G_{\mathrm{on}} = +23.7 \pm 9.2$ token~1 (MCSE $2.9$, positive in all $10/10$ seeds), corresponding to a descriptive erosion ratio $\overline{E}/\overline{G}_{\mathrm{off}} = 98.3\%$. In monetary hedged PnL terms alone, JIT entry therefore renders the ordinary LP advantage over the matched constant statistically indistinguishable from zero. At the same time, Table~\ref{tab:a07_jit_counterfactual} shows that the two schedules are far from equivalent in market quality: smart router DEX execution share changes only slightly under JIT ($28.3\% \to 27.8\%$ under price-gap versus $13.7\% \to 13.1\%$ under constant $4.52$~bps, while falling from $1.0\%$ to $0.1\%$ under static $100$~bps). With JIT active, the price-gap rule thus delivers virtually the same ordinary LP profit as its constant control ($+86.3$ versus $+85.9$) while maintaining more than twice the smart router execution share. This sharpens the protocol design implication: dynamic taker fees alone cannot shield standing LPs' incremental monetary surplus from atomic JIT fee extraction, underscoring the value of complementary anti-JIT execution or fee accounting primitives.
+\par
+\end{revnewblock}
+
+\begin{revblock}
+% Provenance: scripts/analysis/build_feller_paper_assets.py; archive jedc_revision_feller_v2_32w_20261124/reports/{A08,A09}.
+\begin{table}[!htbp]
+  \centering
+  \caption{\rev{Sensitivity to LP population composition (Panel A) and permanent CEX price impact (Panel B) over $[3000,13000)$ ($N=10$ paired evaluation seeds per row).} \revnew{$q_{\mathrm{passive}}$ is the share of passive LPs among standing LPs (the active share is $1-q_{\mathrm{passive}}$). The first two columns report $\Delta H^{\mathrm{ord}}$ under the calibrated constant $4.52$~bps control and the price-gap rule; the paired gain (price-gap minus constant, mean $\pm$ sample SD) is split into passive and active components and into fee and flow LVR components, so that $\text{paired gain} = \text{fee gain} - \text{flow LVR difference}$.}}
+  \label{tab:a08_a09_long}
+  \footnotesize
+  \everymath{\medmuskip=0mu}
+  \setlength{\tabcolsep}{4.0pt}
+  \renewcommand{\arraystretch}{1.18}
+  \color{revred}\input{tables/mechanism_composition_impact.tex}%
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \begin{subfigure}{0.98\linewidth}
+    \centering
+    \includegraphics[width=\linewidth]{images/jedc_a08_composition.pdf}
+    \caption{\rev{LP composition sweep} \revnew{($q_{\mathrm{passive}} \in \{0.2, 0.4, 0.5, 0.6, 0.8\}$; the horizontal axis reports the active LP share $1-q_{\mathrm{passive}}$).}}
+    \label{fig:a08_composition}
+  \end{subfigure}
+
+  \vspace{0.6em}
+
+  \begin{subfigure}{0.98\linewidth}
+    \centering
+    \includegraphics[width=\linewidth]{images/jedc_a09_impact_contrasts.pdf}
+    \caption{\rev{Paired CEX impact ablation: paired contrasts between Impact OFF ($0\times$) and Impact ON ($1\times$, baseline).}}
+    \label{fig:a09_impact}
+  \end{subfigure}
+  \caption{\rev{Long-horizon ($T=13{,}000$, window $[3000,13000)$) sensitivity of standing LP outcomes to (a) LP cohort composition and (b) permanent CEX price impact ($N=10$ paired evaluation seeds per setting; error bars show $\pm 1$~sample SD).}}
+  \label{fig:a08_a09_combined}
+\end{figure}
+\end{revblock}
+
+\begin{revnewblock}
+\textit{LP composition (Table~\ref{tab:a08_a09_long}, Panel A, and Figure~\ref{fig:a08_a09_combined}a).} Shifting the standing LP population towards active LPs at fixed total initial capital lowers ordinary LP hedged PnL substantially under both rules (Figure~\ref{fig:a08_a09_combined}a, panel a): under price-gap fees, $\Delta H^{\mathrm{ord}}$ falls by $49.4\%$, from $+209.7\pm 19.1$ at $20\%$ active share ($q_{\mathrm{passive}}=0.8$) to $+106.0\pm 9.9$ at $80\%$ active share ($q_{\mathrm{passive}}=0.2$), while total LP hedged PnL (inclusive of initialization liquidity, panel b) falls by $53.6\%$ ($+250.9$ to $+116.5$). This decline occurs because concentrated active positions place more liquidity at the active tick and therefore more than triple aggregate standing LP flow LVR (panel e: from $58.3$ to $186.9$ token~1), outpacing the modest increase in fee flow ($267.9$ to $292.9$, panel c), while deeper local liquidity raises smart router DEX share (panel f: from $26.0\%$ to $29.3\%$ under price-gap, versus $13.7\%$--$13.8\%$ under the constant control). Flow LVR remains nearly identical across the two policies at every composition, so the paired price-gap advantage over constant $4.52$~bps stays positive in mean at all five compositions ($\ge 3.2\times\text{MCSE}$): $+73.3\pm 17.2$ ($10/10$ positive), $+31.1\pm 15.9$ ($10/10$), $+24.1\pm 20.1$ ($9/10$), $+20.1\pm 18.3$ ($8/10$), and $+19.2\pm 19.2$ ($8/10$) as active share rises from $20\%$ to $80\%$. In every case the gain is overwhelmingly a fee revenue gain ($+23.4$ to $+76.2$, with flow LVR differences between $+2.9$ and $+5.4$) shared positively by both active ($+15.7$ to $+40.0$) and passive ($+1.6$ to $+33.3$) cohorts.
+
+\textit{CEX price impact (Table~\ref{tab:a08_a09_long}, Panel B, and Figure~\ref{fig:a08_a09_combined}b).} Switching off permanent price impact on the CEX---leaving a purely exogenous Heston diffusion---leaves both level outcomes and the relative comparison between fee policies virtually unchanged. Under impact OFF ($0\times$) versus ON ($1\times$), paired level changes are $-0.3 \pm 3.4$ token~1 (MCSE $1.08$) for price-gap ($+133.5$ versus $+133.8$) and $-0.2 \pm 1.4$ token~1 (MCSE $0.43$) for the constant control ($+109.5$ versus $+109.7$). The paired price-gap gain is $+24.0 \pm 18.2$ (MCSE $5.8$, $9/10$ positive) without impact versus $+24.1 \pm 20.1$ (MCSE $6.3$, $9/10$ positive) with impact, giving a difference-in-differences of $\Delta G = G_{\mathrm{OFF}} - G_{\mathrm{ON}} = -0.1 \pm 3.4$ token~1 (MCSE $1.08$, $7/10$ positive). Thus, the positive price-gap advantage does not depend on external price impact feedback within this design; as a two-level ablation, this establishes negligible sensitivity in the studied specification rather than universal invariance across arbitrary impact regimes.
+\end{revnewblock}
+
+
+\FloatBarrier
 \subsection{LVR vs fees vs block size}
-In this section we discuss the behaviour of the per-block ratio
+\label{subsec:block_size_sweep}
+In this section we examine the behaviour of the per-block ratio
 
 \begin{equation}
     R_t = \frac{\Delta \text{LVR}_t}{\Delta F_t} \qquad \text{where} \qquad \Delta \text{LVR}_t = \text{LVR}_t-\text{LVR}_{t-1} ,\quad \Delta F_t=F_t-F_{t-1}
 \end{equation}
-as the size of the block increases. It quantifies how much the fee earned by the LP offset the accumulated LVR in each block.
-The LVR theory implies that holding other factors fixed, the important scaling is \cite{milionis2023}:
+as the block duration $B$ varies across $B\in\{2,4,5,6,8,12,16\}$ seconds in Model~2 ($N=10$ paired evaluation seeds, evaluation window $[3000,13000)$). It quantifies how much the fee earned by the LP \rev{offsets} the accumulated LVR in each block.
+\begin{revblock}
+In the continuous arbitrage, zero-fee benchmark of \cite{milionis2023}, LVR is the integral of the instantaneous loss rate. The diffusion framework permits stochastic volatility; it is not restricted to a constant volatility geometric Brownian motion. Only under a local approximation with fixed liquidity, price and volatility does its expected loss over a short physical interval satisfy
 \begin{equation}
-  \mathbb{E}[\mathrm{LVR} \text{ over an interval of length } \Delta t]
-  \;\propto\;
-  \sigma^2 \,\Delta t.
+  \mathbb{E}[\Delta\mathrm{LVR}^{\mathrm{benchmark}}_t]
+  \;\approx\; l_t^{\mathrm{v3}}\,\Delta t.
   \label{eq:lvr_time_scaling}
 \end{equation}
-In the simulator, increasing $B$ makes each block represent a longer interval before the end-of-block price
-$m_t$ is realized and before the pool is compared against it. This block-size experiment is analogous to latency and market-speed counterfactuals in artificial-market studies of high-frequency trading \cite{leal2016,gao2024}. Larger blocks therefore produce larger typical price
-changes within a block (variance scales with time), which increases the magnitude of mispricing and arbitrage 
-extraction in that block, consistent with \eqref{eq:lvr_time_scaling}. This naturally produces approximately linear 
-growth of $\Delta\text{LVR}_t$ with $B$. However, in general, even if $\Delta\mathrm{LVR}_t$ grows with $B$, the 
-ratio $R_t$ will only remain stable if fee revenue also grows proportionally.
-Agents' arrivals are parameterized as per-micro-step rates (for both liquidity takers and LP review/refresh events), 
-so that the expected number of fee-generating trades and LP actions in a block scales approximately linearly with $B$. 
+This benchmark is intuition, not a derivation of the simulator's finite-block medians: fees, endogenous liquidity, discrete arbitrage thresholds, routing and strategic activity violate its frictionless execution assumptions. The sweep below holds the block count $T=13{,}000$ fixed and varies $B\in\{2,4,5,6,8,12,16\}$ seconds, so the physical horizon $TB$ also changes; it is not a fixed physical horizon experiment. Longer blocks accumulate more diffusion and more potential trader arrivals, but executed trades, LP review activity and losses remain endogenous. Accordingly, Figure~\ref{fig:delta_lvr_vsd_blocksize} reports a simulation pattern rather than a theorem of linear discrete-time LVR scaling, and $R_t$ is a descriptive accounting ratio rather than an isolated causal latency effect.
 
-Figure~\ref{fig:model2_blocksize_ratio} reports the results of this analysis for the four Model~2 fee schedules. Because the
-plotted object is the median of block-level ratios, values below one should be read as improved marginal fee coverage,
-not as a guarantee that cumulative hedged PnL over the entire run is positive. The main findings are:
+Figures~\ref{fig:model2_blocksize_ratio} and~\ref{fig:delta_lvr_vsd_blocksize} report the pooled evaluation medians (with shaded $\pm 1$~sample SD bands across the per-seed medians) across all four Model~2 fee schedules. Because the plotted object is the median of block-level ratios (evaluated over blocks with positive fee flow $\Delta F_t > 0$), values below one should be read as improved marginal fee coverage in typical blocks, not as a guarantee that cumulative hedged PnL over the entire run is positive. Four regularities stand out:
 \begin{itemize}
-  \item \textbf{Static fee mode:} both passive and active LP cohorts start with median ratios around $2.21$--$2.24$ at 
-  $B=2$ and remain above one throughout the entire sweep, reaching about $2.47$ for passive LPs and $2.65$ for active LPs at 
-  $B=16$. Static fees therefore fail to cover marginal LVR at every tested block duration, with the active cohort slightly more exposed than the passive one. The corresponding per-block $\Delta\mathrm{LVR}$ medians increase with $B$ for both cohorts, from $0.004$ to $0.909$ in units of $10^3\times\Delta\mathrm{LVR}$ for passive LPs and from $0.050$ to $27.03$ for active LPs. This reinforces the interpretation that longer block intervals magnify stale-quote losses when the fee does not adapt.
-  \item \textbf{Toxicity fee mode:} this is the earliest and cleanest improvement for standing liquidity. The passive 
-  and active cohorts are already near break-even at $B=2$ ($1.07$ and $1.08$, respectively), fall below one by 
-  $B=3$--$4$, and decline further to about $0.51$--$0.52$ at $B=16$. The toxicity signal therefore raises fees in 
-  the same blocks in which stale-price risk is concentrated, rather than only after volatility has accumulated. However,
-  $\Delta LVR$ in this case grows monotonically with $B$ for both passive and active LPs, a symptom of the fact that even if 
-  the schedule widens the no arbitrage bands, the AMM quotes remain outdated for longer leading to a bigger correction
-  when arbitrage occurs. Figure~\ref{fig:delta_lvr_vsd_blocksize} reports the corresponding
-  per-block $\Delta LVR$ medians across the fee schedules.
-  \item \textbf{Volatility fee modes:} both volatility-based schedules produce a monotone decline in the coverage ratio, 
-  but they react more slowly than toxicity. The CEX-volatility rule crosses below one at $B\approx 4$ for passive LPs 
-  and $B\approx 5$ for active LPs, while the DEX-volatility rule crosses at about $B\approx 5$ for both cohorts. By 
-  $B=16$ the two volatility controllers end close to each other, around $0.47$--$0.50$ for passive and active LPs, but both remain less targeted than toxicity at short block times.
-  \item \textbf{Jiter:} ratios are reported conditional on successful JIT executions. Under static fees the number of 
-  successful JIT opportunities is very small, so the estimated ratio is extremely noisy and the median is strongly 
-  negative. Under dynamic fees the Jiter ratio is much more stable and generally stays below one: around $0.56 \to 0.45$ 
-  under toxicity as $B$ moves from $2$ to $16$, and slightly negative at short blocks under the two volatility rules before 
-  turning modestly positive at longer blocks. This is consistent with a strategy that captures elevated fees while 
-  keeping inventory exposure very short-lived.
+  \item \textbf{Price-gap (toxicity) dominates at every block size:} the price-gap controller achieves the lowest median $R_t$ for both standing LP cohorts across the entire sweep $B\in\{2,\dots,16\}$~s. Active and passive LPs are already below unity at $B=2$~s ($0.990$ and $0.979$, respectively), drop to $0.727$ and $0.679$ at the baseline $B=5$~s, and decline monotonically to $0.323$ and $0.271$ at $B=16$~s. In Figure~\ref{fig:delta_lvr_vsd_blocksize}, price-gap fees keep the median per-block $\Delta\mathrm{LVR}_t$ indistinguishable from zero through $B=6$~s (because more than half of all blocks remain inside the widened no-arbitrage band), before climbing monotonically to $3.37$ (active LPs) and $0.0144$ (passive LPs) in units of $10^3\times\Delta\mathrm{LVR}$ at $B=16$~s.
+  \item \textbf{Static $1$~bp fees and right-skewed LVR tails:} under static $1$~bp fees, median $R_t$ starts at $1.332$ (active) and $1.309$ (passive) at $B=2$~s, crosses below one at $B=5$~s ($0.952$ and $0.877$), and reaches $0.635$ and $0.554$ at $B=16$~s—still nearly double the price-gap ratio. Crucially, the $B=5$~s point illustrates why a median ratio below one does not guarantee positive cumulative PnL: although the median block with positive fees under static $1$~bp has $R_t = 0.952 < 1$, cumulative Model~2 active LP hedged PnL is strongly negative ($-43.8\pm 16.8$, Figure~\ref{fig:pnl_heatmap}) because rare large stale-quote shocks in the right tail of $\Delta\mathrm{LVR}_t$ dominate total adverse selection losses (Section~\ref{sec:stylized}). Median $10^3\times\Delta\mathrm{LVR}_t$ lifts off at $B=5$~s ($0.059$ for active LPs) and rises steeply to $3.48$ (active) and $0.0195$ (passive) at $B=16$~s, two orders of magnitude higher for concentrated active LPs than for wide-range passive LPs.
+  \item \textbf{Volatility fee modes:} both volatility schedules exhibit a steep monotone decline in median $R_t$ as $B$ grows, crossing below static $1$~bp for longer blocks ($B\ge 6$~s) and converging toward $0.367$--$0.381$ (active) and $0.305$--$0.314$ (passive) at $B=16$~s. At short block durations, however, both rules underperform price-gap—and even static $1$~bp—because calm short blocks push endogenous fees down toward the $0.5$~bp floor: at $B=2$~s, active LP median $R_t$ is $2.011$ under DEX volatility (crossing below unity only between $B=5$ and $B=6$~s) and $1.545$ under CEX volatility (crossing between $B=4$ and $B=5$~s). At $B=16$~s, active LP median $10^3\times\Delta\mathrm{LVR}_t$ reaches $2.92$ (DEX volatility) and $2.83$ (CEX volatility).
+  \item \textbf{Atomic Jiter (conditional on execution):} for the Jiter, medians are computed strictly over blocks with a successful atomic JIT bundle ($421$--$11{,}695$ pooled blocks across the $100{,}000$ evaluation blocks per setting). Because the atomic profitability filter (Section~\ref{subsec:LPs}) accepts a bundle only when fee capture plus favorable intra-block inventory rebalancing exceeds the flash loan financing cost, successful JIT episodes exhibit strictly negative conditional median $\Delta\mathrm{LVR}_t$ ($-13.2$ to $-20.7$ in units of $10^3\times\Delta\mathrm{LVR}$) and hence strictly negative conditional median $R_t = \Delta\mathrm{LVR}_t/\Delta F_t$ across all four rules. Under price-gap fees, elevated taker fees represent a substantial share of total JIT profit, keeping conditional $R_t$ stable between $-1.31$ ($B=2$~s) and $-1.06$ ($B=16$~s); under static $1$~bp fees, where $\Delta F_t$ is tiny, only swaps with large favorable principal selection pass the filter, yielding $R_t \in [-4.37, -3.17]$, with the two volatility rules lying in between ($-3.64$ to $-1.27$).
 \end{itemize}
+\end{revblock}
 
+% Provenance: scripts/analysis/build_feller_paper_assets.py; supplemental archive jedc_feller_supplemental_v1_20261124.
 \begin{figure}[!htbp]
   \centering
-  \includegraphics[width=\linewidth]{images/model2_blocksize_ratio_combined.pdf}
-  \caption{Median of $R_t=\Delta\mathrm{LVR}_t/\Delta F_t$ vs block time $B$ in Model~2 across all four fee schedules 
-  (50 runs). Each panel corresponds to one cohort and each line to one fee schedule. The dashed horizontal reference 
-  marks $R_t=1$, where marginal fee revenue equals marginal LVR; the dotted reference marks zero. Panels use 
-  cohort-specific vertical scales to keep the Jiter series readable. The Jiter curve is computed conditional on 
-  successful JIT executions.}
+  \includegraphics[width=\linewidth]{images/jedc_sec44_blocksize_ratio.pdf}
+  \caption{\rev{Pooled median of $R_t=\Delta\mathrm{LVR}_t/\Delta F_t$ vs.\ block size $B\in\{2,4,5,6,8,12,16\}$~s in Model~2 across all four fee schedules ($N=10$ paired evaluation seeds, window $[3000,13000)$). Shaded bands show $\pm 1$~sample SD of the per-seed medians. The dashed horizontal reference marks $R_t=1$ (marginal fee revenue equals marginal LVR); the dotted reference marks zero. Panels use cohort-specific vertical scales; the Jiter curve is computed conditional on successful atomic JIT executions.}}
   \label{fig:model2_blocksize_ratio}
 \end{figure}
 
 \begin{figure}[!htbp]
   \centering
-  \includegraphics[width=\linewidth]{images/model2_delta_lvr_blocksize_combined.pdf}
-  \caption{Median per-block $\Delta \mathrm{LVR}$ vs block time $B$ in Model~2 across all four fee schedules (50 runs). 
-  Each panel corresponds to one cohort and each line to one fee schedule. The vertical axis reports 
-  $10^3\times\Delta \mathrm{LVR}$ to make small per-block changes readable; panels use cohort-specific 
-  vertical scales. The dashed horizontal reference marks zero. The Jiter curve is computed conditional on 
-  successful JIT executions.}
+  \includegraphics[width=\linewidth]{images/jedc_sec44_blocksize_dlvr.pdf}
+  \caption{\rev{Pooled median per-block $\Delta\mathrm{LVR}_t$ ($\times 10^{-3}$ token-1) vs.\ block size $B\in\{2,4,5,6,8,12,16\}$~s in Model~2 across all four fee schedules ($N=10$ paired evaluation seeds, window $[3000,13000)$). Shaded bands show $\pm 1$~sample SD of the per-seed medians; panels use cohort-specific vertical scales and the dashed horizontal line marks zero. The Jiter curve is computed conditional on successful atomic JIT executions.}}
   \label{fig:delta_lvr_vsd_blocksize}
 \end{figure}
 
@@ -1972,76 +2158,19 @@ not as a guarantee that cumulative hedged PnL over the entire run is positive. T
 \FloatBarrier
 \section{Conclusions}
 
-This paper introduced a granular agent-based model for studying the economics of Uniswap v3 liquidity provision under 
-realistic blockchain frictions and heterogeneous strategic behavior. The model couples a concentrated-liquidity AMM to 
-a reference CEX whose mid-price follows a stochastic-volatility Heston dynamics with permanent impact induced by trades, 
-and embeds a block-based settlement layer with mempool latency and stochastic transaction ordering. Within this 
-environment, arbitrageurs enforce a no-arbitrage band shaped by taker fees and flash-loan costs, while liquidity takers 
-split across an uninformed noise-trader component and a best-execution smart router that endogenizes the DEX share as 
-fees and liquidity conditions change. Liquidity providers are modeled as cash-budgeted agents who mint/burn positions 
-with heterogeneous review clocks, range-selection rules, and risk-management triggers. The framework implements a 
-discrete-time rebalancing benchmark that preserves self-financing and inventory matching, enabling a clean decomposition 
-of outcomes into fees versus Loss-Versus-Rebalancing (LVR) and thus a direct measurement of “hedged PnL” as the 
-economically relevant profitability metric for liquidity provision. Methodologically, the paper contributes to the artificial financial-market literature by treating AMM fee adaptation as a market-design intervention whose effects are mediated by heterogeneous liquidity takers, arbitrageurs, routers, and liquidity providers \cite{raberto2001,chakraborti2011,westerhoff2006,mizuta2020}.
+\begin{revblock}
+This paper developed a granular agent-based laboratory for evaluating static and dynamic fee rules in concentrated liquidity AMMs under realistic blockchain settlement frictions and heterogeneous strategic behavior. The model couples a tick-based concentrated liquidity pool to a reference CEX governed by a data-informed Heston stochastic volatility process and permanent price impact, and embeds a block-based settlement layer with mempool latency, top-of-block priority arbitrage, and stochastic transaction ordering. Within this environment, liquidity takers split across an uninformed noise trader cohort and a smart router that endogenizes DEX market share, while liquidity providers include wide-range passive LPs, concentrated active LPs, and a Just-In-Time (JIT) searcher funded via flash loans. A discrete-time self-financing rebalancing benchmark matches risky inventory and separates hedged PnL from directional market exposure, with fee flows, financing costs and cohort totals reconciled by accounting checks \cite{milionis2023,raberto2001,chakraborti2011,westerhoff2006,mizuta2020}.
 
+Taken together, our paired experiments over $[3000,13000)$ deliver four main conclusions:
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{Profitability--participation trade-off and fee benchmarks:} In Model~1 with inelastic noise flow, static $1$~bp yields ordinary LP $\Delta H^{\mathrm{ord}} = -41.8\pm 17.1$, whereas static $5$~bps yields $+127.7\pm 10.9$ while cutting smart DEX share from $30.1\%$ to $12.7\%$. Price-gap fees deliver $+133.8\pm 16.3$ at $28.3\%$ smart DEX share, improving on their calibrated $4.52$~bps constant control ($+109.7\pm 11.3$, $13.7\%$ share) by $+24.1\pm 20.1$ token~1 (MCSE $6.3$, $9/10$ seeds positive) and $+14.6\pm 1.2$~pp in router participation ($10/10$ seeds). Higher static fees can earn more profit only by losing nearly all smart executions, so neither dynamic fees nor the static fee that maximizes PnL is a universal winner. Matching on two separate calibration seeds does not impose equal mean fees in the evaluation sample, and oracle-based policies are not equal-information comparisons with the DEX-only rule. Full-window opening gap correlations ($r(B_t,Y_t)=0.573$ under constant $4.52$~bps versus $0.078$ under price-gap) and binned fee--LVR profiles support an adaptive interpretation rather than causal identification from correlation alone.
+  \item \textbf{LP composition:} Across active/passive shares $20/80$, $40/60$, $50/50$, $60/40$ and $80/20$ at fixed initial capital, price-gap ordinary LP $\Delta H^{\mathrm{ord}}$ falls by $49.4\%$ (from $209.7$ to $106.0$ token~1) as aggregate flow LVR more than triples ($58.3$ to $186.9$). The mean paired advantage over the frozen constant remains positive at every composition (from $+73.3\pm 17.2$ down to $+19.2\pm 19.2$, $\ge 3.2\times\text{MCSE}$, positive in $8$--$10/10$ seeds), with positive mean gains for both active and passive cohorts. Composition therefore alters aggregate pool economics as well as fee allocation, without identifying an endogenous or socially optimal LP mix.
+  \item \textbf{Demand boundaries:} Fee incidence depends on both policy and demand mix. At the baseline $1\!:\!1$ mix, noise, arbitrage and smart traders pay $55\%$, $40\%$ and $5\%$ of ordinary LP fees under the constant $4.52$~bps control, versus $46\%$, $45\%$ and $9\%$ under price-gap; noise share exceeds $90\%$ under static $100$~bps across every mix. Making noise arrivals sensitive to fees contracts price-gap $\Delta H^{\mathrm{ord}}$ by $68.2\%$ ($133.8 \to 87.0 \to 42.6$ token~1), while the paired advantage over the frozen constant remains positive across all three sensitivity levels ($+24.1$, $+10.6$ and $+18.6$, $10/10$ positive at strong sensitivity) because low fees in calm blocks retain more uninformed arrivals ($4{,}521$ versus $3{,}251$). External CEX price impact plays a negligible role in the studied design ($\Delta G = -0.1\pm 3.4$ token~1, MCSE $1.08$). The static grid has not been re-optimized under elastic demand.
+  \item \textbf{JIT leakage:} In the paired ten-seed JIT experiment, entry reduces ordinary LP $\Delta H^{\mathrm{ord}}$ by $23.9\pm 5.2$ token~1 under constant $4.52$~bps, $47.6\pm 12.8$ under price-gap fees, and $1{,}522.5\pm 122.6$ under static $100$~bps, with the Jiter capturing $6.7\%$, $6.8\%$ and $47.3\%$ of total pool fees, respectively. JIT erodes virtually the entire monetary PnL advantage of price-gap over the constant control---shrinking the paired gap from $+24.1\pm 20.1$ to $+0.4\pm 13.7$ token~1 (MCSE $4.3$, $98.3\%$ descriptive erosion, paired erosion $+23.7\pm 9.2$ in $10/10$ seeds)---yet the price-gap rule still preserves more than double the smart router DEX execution share ($27.8\%$ versus $13.1\%$) at virtually identical ordinary LP profit ($+86.3$ versus $+85.9$). Dynamic taker fees alone therefore do not protect standing LPs' incremental monetary surplus against atomic JIT extraction.
+\end{enumerate}
 
-Across the baseline configurations, the simulations confirm a central microstructure mechanism: in a block-based system,
-transient within-block deviations between DEX and CEX prices generate systematic arbitrage opportunities that translate
-into LVR, especially when liquidity is concentrated near the current price and the AMM effectively posts stale quotes.
-In Model 0, a static fee produces persistently negative hedged PnL for passive LPs, despite a non-trivial fraction of
-flow routed to the DEX by the smart router. Allowing the taker fee to adapt according to an underlying signal changes
-the balance between fee income and adverse selection. Among the tested controllers, the toxicity-based schedule,
-constructed from an excess-basis proxy measuring how much the DEX price gap exceeds the contemporaneous fee band,
-raises fees specifically in regimes associated with stale-price risk. This generates positive hedged PnL for passive LPs
-while maintaining a stable (slightly reduced) DEX market share. The aggregate decomposition indicates that this improvement
-comes primarily from higher fee revenue rather than from a lower cumulative LVR: in Model~0, for example, implied LVR is
-similar across fee modes and is slightly higher under toxicity than under static fees. Volatility-based schedules also
-improve LP outcomes relative to the static benchmark, but generally deliver weaker gains, consistent with volatility being
-a noisier and less targeted proxy for the realized adverse-selection channel in this microstructure.
-
-
-Model 1 highlights a core trade-off created by concentrated liquidity. Introducing active LPs increases depth near 
-the prevailing price, improving DEX competitiveness and raising the router’s DEX share; however, the same concentration 
-amplifies exposure to LVR, pushing active LP hedged PnL below that of passive LPs under most fee regimes. Notably, 
-the toxicity-driven controller is the only specification in which both passive and active LP cohorts achieve positive 
-hedged profits, underscoring that where and when fees respond matters more than simply charging higher fees on average. 
-In other words, adaptive pricing can be beneficial, but only if the control signal is aligned with the microstructural 
-source of adverse selection rather than with broad market variability alone.
-
-
-Model 2 introduces an MEV searcher performing Just-In-Time (JIT) liquidity. The results emphasize a second,
-protocol-design-relevant tension: mechanisms that protect LPs from arbitrage (dynamic fees) can simultaneously increase
-the returns to latency/priority strategies that appropriate fee flow. In the static-fee setting, the JIT agent is
-approximately break-even, while other LP cohorts remain negative on a hedged basis. Under dynamic fees, the JIT strategy
-becomes profitable, because it can time liquidity to capture elevated fees while keeping inventory exposure short-lived.
-However, the effect on standing LPs is not uniform. In Model~2, the toxicity controller still makes passive LP
-profitability slightly positive (\(18.3\pm 2.8\)), but it no longer suffices to bring active LPs above break-even
-(\(-13.6\pm 8.0\)), leaving them approximately break-even or mildly negative. The introduction of JIT liquidity therefore
-materially weakens, but does not completely eliminate, the benefit of toxicity-based fees for standing liquidity. This
-outcome is economically coherent: when large swaps are systematically wrapped by JIT liquidity, part of the fee stream
-that would otherwise compensate longer-horizon LPs is diverted to the searcher precisely during the most lucrative blocks,
-leaving residual LPs with weaker protection against LVR.
-
-
-
-Overall, the experiments support three broad conclusions. First, LVR is fundamentally a microstructure cost, magnified
-by discrete-time execution and latency, and it is better evaluated through modeling the execution layer and not just
-via continuous-time diffusion intuition. Second, dynamic fees can improve the sustainability of liquidity provision by
-compensating LPs for adverse-selection losses through higher fee income in stale-price-risk states; the present aggregate
-results do not imply that positive hedged PnL necessarily comes from reducing cumulative LVR itself. Third, MEV/JIT
-dynamics can dominate the distribution of fee revenue, potentially weakening the benefits of adaptive fees for ordinary
-LPs unless fee mechanisms and execution rules are co-designed with MEV-resilience in mind.
-
-
-These findings suggest several directions for future work within the same ABM framework: (i) calibrating agent 
-intensities and parameter regimes to specific pools and chains to connect qualitative insights to empirical magnitudes; 
-(ii) incorporating explicit gas costs, priority fees, and auction-style ordering to model the full MEV supply chain; 
-(iii) extending fee controllers to include anti-JIT features (e.g., time-weighted fee attribution, liquidity “stickiness” 
-requirements, or penalties for ultra-short-lived liquidity) while quantifying welfare impacts on takers and routers; 
-and (iv) studying multi-pool routing and cross-pool arbitrage, where dynamic fees in one venue propagate strategically 
-to others. Taken together, the ABM developed here provides a controlled, interpretable testbed showing that adaptive
-pricing is a promising, but not standalone, tool for compensating adverse-selection costs and improving LP economics in
-concentrated-liquidity AMMs operating under realistic blockchain microstructure.
+These results highlight several directions for future work: (i) calibrating arrival elasticities, volatility intermittency (including non-zero leverage $\rho$ or jump and rough volatility extensions), and controller gains jointly to pool-level on-chain data; (ii) incorporating explicit base gas costs, priority fee auctions, and multi-swap JIT bundles; (iii) co-designing dynamic fee controllers with explicit anti-JIT execution or accounting primitives (such as minimum holding locks, time-weighted fee attribution, or early withdrawal penalties) in Uniswap v4 hook architectures; and (iv) studying multi-pool fee competition where LPs and routers endogenously migrate across fixed and dynamic pools.
+\end{revblock}
 
 \section*{Acknowledgements}
     FL acknowledges support from the grant PRIN2022 DD N. 104 of February 2, 2022 ``Liquidity and systemic risks in centralized and decentralized markets'', codice proposta 20227TCX5W - CUP J53D23004130006 funded by the European Union NextGenerationEU through the Piano Nazionale di Ripresa e Resilienza (PNRR).

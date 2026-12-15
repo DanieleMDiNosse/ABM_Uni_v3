@@ -361,3 +361,13 @@ Notes (matching current `scripts/run.py`):
 - As of the current implementation, `lp_wallet_*_series` and `lp_wealth_*_series` are declared/returned but not populated inside the main loop (they will be empty). You can reconstruct cohort total wealth as `lp_pnl_total[t] + lp_rebal_value_total_series[t]` (and analogously for active/passive).
 
 All series are split into total/active/passive cohorts (seed LPs are excluded; Jiter has its own `jiter_*` series) and are consumed by batch runners such as `scripts/run_multiple.py`, `scripts/run_parameter_surface_nd_pnl_fee_dashboard.py`, and `scripts/build_parameter_surface_nd_pnl_fee_dashboard.py`.
+
+## 7. Optional A04 accounting evidence
+
+`accounting_trace: true` enables a separate passive ledger and persistent replica tables without replacing the legacy recorder families. The full contract, units, windows, supported consumers, numerical tolerances and bounded pilot are in [A04 accounting](jedc_a04_accounting.md). Seed/background and JIT are separate atomic cohorts; `ordinary` remains active+passive, while `all_lp` includes all four cohorts.
+
+Keep three fee conventions separate: differences of cumulative fee counters marked at current CEX prices, accrual-event-valued fee flows, and block-close-valued increments. Each has its own residual; a residual identity is not an independent test of adverse-selection loss. For JIT, hedged PnL already includes flash costs; the ledger reports `LVR_residual = fee_convention - H - flash_cost`, not a second deduction of financing from H. Initial net JIT capital is zero, so a return on that denominator is unavailable.
+
+The A04 future PnL heatmap reports sample SD across replicas (`ddof=1`), not SEM, with SD unavailable for fewer than two replicas. Other scalar and historical volatility-conditioned estimators retain their own conventions. Historical manuscript annotations are not silently reinterpreted.
+
+One accounting defect is corrected independently of the opt-in recorder: zero-fee arbitrage now invokes the fee callback to mark touched LP exposures before subsequent CEX impact, like the raw swap paths already do. This can change benchmark/H/LVR results in that specific zero-fee domain; it is not attributed retroactively to frozen historical runs.

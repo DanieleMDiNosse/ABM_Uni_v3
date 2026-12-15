@@ -1,0 +1,16 @@
+# Cost and end-to-end pilot only; not the retained numerical evaluation.
+schema_version: 1
+source_scenario: configs/scenarios/section4_microstructure_model0_static.yml
+seeds: [101, 102]
+paths_per_seed: 32
+horizon_seconds: 32
+burn_seconds: 16
+dts_seconds: [1.0, 0.25, 0.0625, 0.015625]
+near_zero_theta_fraction: 0.01
+acf_lags_seconds: [1, 2, 5, 10]
+methods: [qe_m, exact_cir_variance, gbm_theta]
+joint_validation:
+  horizon_seconds: 1
+  seeds: [901, 902]
+  paths_per_seed: 128
+  scaled_frequencies: [0.25, 0.5, 1.0, 2.0, 4.0]

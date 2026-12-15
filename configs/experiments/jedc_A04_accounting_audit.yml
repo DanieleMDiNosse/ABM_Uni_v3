@@ -1,0 +1,8 @@
+# A04 bookkeeping coverage, not an economic ranking or static calibration.
+schema_version: 1
+source_scenario: configs/scenarios/jedc_revision_A04_accounting_pilot.yml
+seeds: [10, 11]
+policies: [static, volatility_cex]
+protocols: [legacy, indexed_v1]
+blocks: 16
+start_block: 2

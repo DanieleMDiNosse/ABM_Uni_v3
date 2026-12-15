@@ -1,0 +1,12 @@
+# Bounded cost probe, not new economic evaluation or a long-run horizon choice.
+schema_version: 1
+scope: pilot_only
+baseline: abm_results/scenarios/jedc_revision_A05_benchmarks/long_13000_3000_parallel8_v1
+models: [Model1]
+noise_shares: [0.25, 0.5, 0.75]
+total_rate: 0.32
+policies: three_dynamic_selected_and_baseline_matched
+seeds: [813]
+blocks: 200
+start_block: 40
+workers: 8

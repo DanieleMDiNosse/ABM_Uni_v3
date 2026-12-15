@@ -24,6 +24,17 @@ Current script behavior worth knowing before you run it:
 - `--save-csv` and `--save-parquet` never overwrite an existing file; if the target already exists, the script writes a suffixed path such as `name_1.csv`.
 - The script calibrates per-second volatility levels only. It does **not** estimate Heston parameters like `cex_heston_kappa`, `cex_heston_theta`, `cex_heston_sigma_v`, or `cex_heston_rho`.
 
+### Numerical validation is separate from calibration
+
+The A01 audit in [`jedc_a01_heston_diagnostics.md`](jedc_a01_heston_diagnostics.md)
+compares the existing projected-Euler Heston variance law with CIR moments and
+an exact variance-marginal reference at fixed physical horizons. For the paper's
+reconstructed parameters, the legacy one-second discretization materially raises
+the effective variance; refinement to 1/64 second is still not an accurate match.
+The audit does not change the simulator, provide an exact joint Heston price
+sampler, or estimate a new empirical calibration. A calibrated volatility target
+alone therefore does not validate the numerical process used to represent it.
+
 The goal is to derive **low** and **high** values of `cex_sigma` that are
 empirically grounded in the historical ETH/USDC volatility.
 

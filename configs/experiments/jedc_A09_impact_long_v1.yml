@@ -1,0 +1,11 @@
+# Authorized long A09: impact scale1 vs0 on every external-impact channel.
+schema_version: 1
+scope: long_13000_3000_v1
+model: Model1
+impact_scales: [1.0, 0.0]
+policies: [toxicity, matched_toxicity]
+seeds: [1601, 1602, 1603]
+blocks: 13000
+start_block: 3000
+workers: 10
+baseline: abm_results/scenarios/jedc_revision_A05_benchmarks/long_13000_3000_parallel8_v1

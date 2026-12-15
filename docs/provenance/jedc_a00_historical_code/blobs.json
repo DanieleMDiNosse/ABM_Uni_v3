@@ -1,0 +1,29 @@
+[
+  {
+    "git_commit": "95b88ea3e838de999d0813b736b3d636b6fceb36",
+    "git_path": "scripts/analysis/common.py",
+    "git_blob": "201062d8cf36ab60220d581c125f57d5b15531a6",
+    "copy": "docs/provenance/jedc_a00_historical_code/scripts/analysis/common.py",
+    "sha256": "ed1c5605f44691d67636e94453d694ebefd42c8c6387db8d597d94989c0effb2",
+    "size_bytes": 9345,
+    "verification": "exact_bytes_equal_to_git_show_not_output_run_certification"
+  },
+  {
+    "git_commit": "95b88ea3e838de999d0813b736b3d636b6fceb36",
+    "git_path": "scripts/analysis/pnl_heatmap.py",
+    "git_blob": "2d0b00284ac9d56ee96cba3e45640d3622f12b6a",
+    "copy": "docs/provenance/jedc_a00_historical_code/scripts/analysis/pnl_heatmap.py",
+    "sha256": "e4187d440360679becaf3a197b8dae4517343867640ddd2776495c5b84300161",
+    "size_bytes": 3665,
+    "verification": "exact_bytes_equal_to_git_show_not_output_run_certification"
+  },
+  {
+    "git_commit": "95b88ea3e838de999d0813b736b3d636b6fceb36",
+    "git_path": "scripts/analysis/run_paper_figures.py",
+    "git_blob": "15ed36ba09cb7f8eb463a1e23bd0c9d432ae5274",
+    "copy": "docs/provenance/jedc_a00_historical_code/scripts/analysis/run_paper_figures.py",
+    "sha256": "059b141e41cca1a1b4579288f224389b21a3b51d2e783eb82c445f9ee7a5fab6",
+    "size_bytes": 6654,
+    "verification": "exact_bytes_equal_to_git_show_not_output_run_certification"
+  }
+]

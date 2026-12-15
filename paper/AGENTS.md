@@ -10,9 +10,12 @@ This folder contains the LaTeX manuscript(s) and a **snapshot** of the exact fig
 ## Folder map (current)
 - Manuscripts:
   - `paper/ABM_paper.tex` (main paper)
+  - `paper/response_to_reviewers.tex` (point-by-point JEDC reviewer response letter, mirrored to Overleaf)
   - `paper/extended_abstract.tex` (extended abstract)
 - Bibliography:
   - `paper/bibliography.bib`
+- Overleaf sync bridge:
+  - `configs/overleaf_sync.yml` + `scripts/sync_overleaf.py` (see `docs/overleaf_sync.md`)
 - Paper-stable figure snapshots (LaTeX should reference these):
   - `paper/images/` (PNG/PDF)
   - `paper/figures_st_app/` (appendix PDFs)

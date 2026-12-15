@@ -1,0 +1,13 @@
+# Approved production design; technical_smoke requires fresh disjoint non-production seeds.
+schema_version: 1
+contract: revision_feller_v1
+scope: long_13000_3000_v1
+source_scenario: configs/scenarios/jedc_revision_feller_v1.yml
+models: [Model1, Model0]
+dynamic_policies: [volatility_dex, volatility_cex, toxicity]
+static_bps: [1, 5, 10, 15, 30, 100]
+calibration_seeds: [21001, 21002]
+evaluation_seeds: [22001, 22002, 22003, 22004, 22005, 22006, 22007, 22008, 22009, 22010]
+blocks: 13000
+start_block: 3000
+workers: 12

@@ -1,0 +1,37 @@
+\begin{tabular}{@{}llccccrc@{}}
+\toprule
+\textbf{Setting} & \textbf{Fee schedule} & \textbf{\shortstack{Avg.\\fee (bps)}} & \textbf{\shortstack{DEX\\share (\%)}} & \textbf{$\Delta\mathrm{Fee}^{\mathrm{ord}}$} & \textbf{\shortstack{Flow LVR\\$Y^{\mathrm{ord}}$}} & \textbf{\shortstack{Hedged PnL\\$\Delta H^{\mathrm{ord}}$}} & \textbf{\shortstack{Fee payer (\%)\\noise/arb/router}} \\
+\midrule
+\multicolumn{8}{l}{\textit{Panel A: arrival mix $\lambda_{\mathrm{smart}}\!:\!\lambda_{\mathrm{noise}}$ (inelastic noise flow, total intensity $0.32\text{ s}^{-1}$)}} \\
+$3\!:\!1$ & Constant $4.52$~bps & 4.52 & 12.7 & 158.9 & 120.2 & \(+38.7\pm 10.2\) & 41/49/10 \\
+(router-heavy) & Price-gap & 3.89 & 27.3 & 172.9 & 122.6 & \(+50.3\pm 7.9\) & 31/51/18 \\
+ & DEX volatility & 1.22 & 31.8 & 74.0 & 118.8 & \(-44.8\pm 10.4\) & 22/66/13 \\
+ & CEX volatility & 1.40 & 28.1 & 89.2 & 118.0 & \(-28.8\pm 7.7\) & 22/65/13 \\
+ & Static $100$~bps & 100.00 & 0.7 & 1606.2 & 141.0 & \(+1465.1\pm 89.9\) & 91/8/1 \\
+\addlinespace[2pt]
+$1\!:\!1$ & Constant $4.52$~bps & 4.52 & 13.7 & 232.2 & 122.5 & \(+109.7\pm 11.3\) & 55/40/5 \\
+(baseline) & Price-gap & 4.43 & 28.3 & 259.8 & 126.0 & \(+133.8\pm 16.3\) & 46/45/9 \\
+ & DEX volatility & 1.52 & 31.8 & 113.1 & 119.8 & \(-6.7\pm 13.0\) & 34/59/7 \\
+ & CEX volatility & 1.40 & 29.2 & 112.1 & 118.4 & \(-6.3\pm 6.1\) & 35/58/7 \\
+ & Static $100$~bps & 100.00 & 1.0 & 3095.1 & 161.2 & \(+2933.9\pm 132.3\) & 93/6/1 \\
+\addlinespace[2pt]
+$1\!:\!3$ & Constant $4.52$~bps & 4.52 & 14.8 & 305.7 & 123.6 & \(+182.1\pm 11.9\) & 63/35/2 \\
+(noise-heavy) & Price-gap & 5.05 & 29.4 & 364.7 & 131.4 & \(+233.3\pm 27.4\) & 55/41/4 \\
+ & DEX volatility & 1.82 & 32.1 & 161.2 & 123.9 & \(+37.3\pm 17.1\) & 43/54/3 \\
+ & CEX volatility & 1.40 & 30.4 & 135.7 & 119.9 & \(+15.7\pm 5.3\) & 44/53/3 \\
+ & Static $100$~bps & 100.00 & 0.9 & 4576.9 & 191.1 & \(+4385.8\pm 159.5\) & 95/5/0 \\
+\midrule
+\multicolumn{8}{l}{\textit{Panel B: elastic noise participation ($1\!:\!1$ mix; factor $2^{-(f-1\,\mathrm{bp})/9\,\mathrm{bp}}$ or $10^{-(f-1\,\mathrm{bp})/9\,\mathrm{bp}}$)}} \\
+Inelastic & Static $1$~bp (ref.) & 1.00 & 30.1 & 76.0 & 117.7 & \(-41.8\pm 17.1\) & 37/55/8 \\
+($\kappa=0$) & Constant $4.52$~bps & 4.52 & 13.7 & 232.2 & 122.5 & \(+109.7\pm 11.3\) & 55/40/5 \\
+ & Price-gap & 4.43 & 28.3 & 259.8 & 126.0 & \(+133.8\pm 16.3\) & 46/45/9 \\
+\addlinespace[2pt]
+Moderate & Static $1$~bp (ref.)$^{\dagger}$ & 1.00 & 30.1 & 76.0 & 117.7 & \(-41.8\pm 17.1\) & 37/55/8 \\
+($50\%$ at $10$~bps) & Constant $4.52$~bps & 4.52 & 13.7 & 197.6 & 121.2 & \(+76.4\pm 10.7\) & 50/44/6 \\
+ & Price-gap & 4.24 & 28.4 & 209.8 & 122.8 & \(+87.0\pm 10.8\) & 39/50/11 \\
+\addlinespace[2pt]
+Strong & Static $1$~bp (ref.)$^{\dagger}$ & 1.00 & 30.1 & 76.0 & 117.7 & \(-41.8\pm 17.1\) & 37/55/8 \\
+($10\%$ at $10$~bps) & Constant $4.52$~bps & 4.52 & 13.3 & 144.2 & 120.2 & \(+24.0\pm 9.0\) & 37/55/8 \\
+ & Price-gap & 4.12 & 28.5 & 164.1 & 121.6 & \(+42.6\pm 5.5\) & 26/59/14 \\
+\bottomrule
+\end{tabular}

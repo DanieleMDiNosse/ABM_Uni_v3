@@ -26,11 +26,14 @@ Models
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -41,6 +44,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from core.utils import load_simulation_parameters, scenario_output_root
+
 from scripts.analysis import plot_model2_delta_lvr_combined as delta_lvr
 from scripts.analysis import plot_model2_lvr_ratio_combined as lvr_ratio
 from scripts.analysis.common import iter_multi_seed, save_figure
@@ -201,6 +205,8 @@ def _stage_blocksize_sources(blocksize_dirs: Dict[str, Path], staging_root: Path
 # ---------------------------------------------------------------------------
 
 def main() -> None:
+    from core.artifacts import make_unique_dir
+
     p = argparse.ArgumentParser(
         description="Generate all active paper figures from fresh simulations.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -347,10 +353,34 @@ def main() -> None:
                     linear_asymmetric_slope=args.linear_asymmetric_slope,
                 )
                 print(f"  [{model}, {fee_mode}] running {args.runs} seeds ...")
-                with tempfile.TemporaryDirectory(prefix=f"abm_paper_{model}_{fee_mode}_") as tmp_dir:
+                indexed_inputs = params.get('rng_protocol', 'legacy') == 'indexed_v1'
+                accounting_inputs = params.get('accounting_trace', False)
+                durable_inputs = indexed_inputs or accounting_inputs
+                evidence_root = 'rng_inputs' if indexed_inputs else 'accounting_inputs'
+                # Opt-in evidence must outlive this scenario and its plotting phase.
+                artifact_context = (nullcontext(make_unique_dir(out_dir/evidence_root/f'{model}_{fee_mode}'))
+                                    if durable_inputs else
+                                    tempfile.TemporaryDirectory(prefix=f"abm_paper_{model}_{fee_mode}_"))
+                with artifact_context as tmp_dir:
                     artifact_dir = Path(tmp_dir)
                     scenario_scalars: List[Dict[str, Any]] = []
                     artifact_records: List[tuple[int, Path]] = []
+                    rng_receipts = []
+                    accounting_rows = []
+                    frozen_sources = {}
+                    if durable_inputs:
+                        source_paths = [str(p.relative_to(_REPO_ROOT)) for p in (_REPO_ROOT/'core').glob('*.py')]
+                        source_paths += ['scripts/run.py', 'scripts/analysis/common.py',
+                                         'scripts/analysis/run_paper_figures.py']
+                        for rel in source_paths:
+                            raw = (_REPO_ROOT/rel).read_bytes()
+                            frozen_sources[rel] = hashlib.sha256(raw).hexdigest()
+                            target = artifact_dir/'source_snapshot'/rel
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            target.write_bytes(raw)
+                        (artifact_dir/'base_config_snapshot.yml').write_bytes(config_path.read_bytes())
+                        (artifact_dir/'effective_params.yml').write_text(yaml.safe_dump(
+                            {k: str(v) if isinstance(v, Path) else v for k, v in params.items()}, sort_keys=False))
                     for payload in iter_multi_seed(
                         params,
                         args.runs,
@@ -358,13 +388,36 @@ def main() -> None:
                         max_workers=args.max_workers,
                         mode="paper",
                         artifact_dir=artifact_dir,
+                        tmp_root=artifact_dir/'workers_tmp',
                         skip=skip,
                     ):
                         scenario_scalars.append(dict(payload["scalars"]))
                         artifact_records.append((int(payload["seed"]), Path(payload["artifact_path"])))
+                        if accounting_inputs:
+                            accounting_rows.extend(payload['accounting_rows'])
+                        if indexed_inputs:
+                            rng_receipts.append(payload['rng_protocol'])
                     scenario_scalars.sort(key=lambda row: int(row.get("seed", 0)))
                     artifact_paths = [path for _, path in sorted(artifact_records, key=lambda item: item[0])]
                     all_results[label] = scenario_scalars
+                    if accounting_inputs:
+                        from core.accounting import write_replica_csv
+                        accounting_rows.sort(key=lambda row: (row['seed'], row['estimator'], row['cohort']))
+                        write_replica_csv(artifact_dir/'accounting_replicas.csv', accounting_rows)
+                    if durable_inputs:
+                        if any(hashlib.sha256((_REPO_ROOT/rel).read_bytes()).hexdigest() != sha
+                               for rel, sha in frozen_sources.items()):
+                            raise ValueError('Source changed during indexed paper simulation')
+                        evidence = {'rng_protocol': params.get('rng_protocol', 'legacy'),
+                                    'accounting_trace': accounting_inputs,
+                                    'scope': 'scenario inputs, not economic equivalence',
+                                    'model': model, 'fee_mode': fee_mode, 'runs': args.runs,
+                                    'seed_base': args.seed_base, 'source_sha256': frozen_sources,
+                                    'rng_receipts': sorted(rng_receipts, key=lambda row: row['seed']),
+                                    'artifact_sha256': {str(p.relative_to(artifact_dir)):
+                                                       hashlib.sha256(p.read_bytes()).hexdigest()
+                                                       for p in sorted(artifact_dir.rglob('*')) if p.is_file()}}
+                        (artifact_dir/'rng_manifest.json').write_text(json.dumps(evidence, indent=2)+'\n')
 
                     for cohort in ("passive", "active"):
                         if model == "Model0" and cohort == "active":

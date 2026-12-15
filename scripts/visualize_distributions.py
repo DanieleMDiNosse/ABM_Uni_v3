@@ -155,6 +155,9 @@ class DistributionParams:
     cex_heston_sigma_v: Optional[float] = 0.001
     cex_heston_rho: Optional[float] = -0.5
     cex_heston_v0: Optional[float] = 2.25e-8
+    cex_heston_scheme: str = "euler_legacy"
+    cex_heston_substeps: int = 1
+    rng_protocol: str = "legacy"
     initial_binom_N: int = 450
     initial_total_L: float = 500_000.0
     min_L_per_tick: float = 1e-9
@@ -363,6 +366,9 @@ def build_distribution_params(
         cex_heston_sigma_v=_coerce_optional_float(simulate_params.get("cex_heston_sigma_v", DistributionParams.cex_heston_sigma_v)),
         cex_heston_rho=_coerce_optional_float(simulate_params.get("cex_heston_rho", DistributionParams.cex_heston_rho)),
         cex_heston_v0=_coerce_optional_float(simulate_params.get("cex_heston_v0", DistributionParams.cex_heston_v0)),
+        cex_heston_scheme=simulate_params.get("cex_heston_scheme", DistributionParams.cex_heston_scheme),
+        cex_heston_substeps=simulate_params.get("cex_heston_substeps", DistributionParams.cex_heston_substeps),
+        rng_protocol=simulate_params.get("rng_protocol", DistributionParams.rng_protocol),
         initial_binom_N=int(simulate_params.get("initial_binom_N", DistributionParams.initial_binom_N)),
         initial_total_L=float(simulate_params.get("initial_total_L", DistributionParams.initial_total_L)),
         min_L_per_tick=float(simulate_params.get("min_L_per_tick", DistributionParams.min_L_per_tick)),
@@ -448,8 +454,12 @@ def simulate_reference_market_path(params: DistributionParams) -> Tuple[List[flo
     >>> len(prices) == len(vols)
     True
     """
-    np.random.seed(int(params.seed))
-    random.seed(int(params.seed))
+    from core.randomness import IndexedRandomness, validate_rng_protocol
+    validate_rng_protocol(params.rng_protocol, False)
+    source = IndexedRandomness(params.seed) if params.rng_protocol == 'indexed_v1' else None
+    if source is None:
+        np.random.seed(int(params.seed))
+        random.seed(int(params.seed))
 
     sigma_mode = _normalize_sigma_mode(params.cex_sigma_mode)
     sigma_for_ref = float(params.cex_sigma)
@@ -465,6 +475,9 @@ def simulate_reference_market_path(params: DistributionParams) -> Tuple[List[flo
         heston_sigma_v=params.cex_heston_sigma_v,
         heston_rho=params.cex_heston_rho,
         heston_v0=params.cex_heston_v0,
+        heston_scheme=params.cex_heston_scheme,
+        heston_substeps=params.cex_heston_substeps,
+        random_source=source,
     )
 
     prices: List[float] = [ref.m]

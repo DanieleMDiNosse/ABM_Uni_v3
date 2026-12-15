@@ -1,0 +1,16 @@
+# A01b: same intended Heston coefficients, new numerical scheme; not an empirical recalibration.
+schema_version: 1
+source_scenario: configs/scenarios/section4_microstructure_model0_static.yml
+seeds: [101, 102, 103, 104, 105, 106, 107, 108]
+paths_per_seed: 512
+horizon_seconds: 512
+burn_seconds: 256
+dts_seconds: [1.0, 0.25, 0.0625, 0.015625]
+near_zero_theta_fraction: 0.01
+acf_lags_seconds: [1, 2, 5, 10, 20]
+methods: [qe_m, exact_cir_variance, gbm_theta]
+joint_validation:
+  horizon_seconds: 1
+  seeds: [901, 902, 903, 904]
+  paths_per_seed: 32768
+  scaled_frequencies: [0.25, 0.5, 1.0, 2.0, 4.0]

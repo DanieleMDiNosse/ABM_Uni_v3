@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1280" viewBox="0 0 1800 1280" role="img" aria-labelledby="title desc">
+  <title id="title">Block-open excess-gap signal: information and fee timing</title>
+  <desc id="desc">Conceptual implementation schematic, not simulation data. The inherited DEX and CEX prices and previous fee determine a fee-adjusted absolute log gap at block opening. Optional EWMA and a bounded controller set the current fee before current-block diffusion and execution. The signal threshold excludes flash-loan costs, whereas the execution target band includes them and uses the current fee and frozen opening CEX snapshot. No predictive or causal result is represented.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z" fill="#334155"/></marker>
+    <style>
+      text { font-family: 'DejaVu Sans', Arial, sans-serif; fill: #172033; font-size: 23px; }
+      .heading { font-size: 36px; font-weight: 700; }
+      .subheading { font-size: 25px; fill: #475569; }
+      .label { font-size: 25px; font-weight: 700; }
+      .small { font-size: 21px; }
+      .box { fill: #f8fafc; stroke: #64748b; stroke-width: 2; rx: 14; }
+      .signal { fill: #eff6ff; stroke: #1d4ed8; stroke-width: 3; rx: 14; }
+      .execution { fill: #fff7ed; stroke: #b45309; stroke-width: 3; rx: 14; }
+      .arrow { fill: none; stroke: #334155; stroke-width: 3; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="1800" height="1280" fill="white"/>
+  <text x="65" y="75" class="heading">Block-open excess-gap signal</text>
+  <text x="65" y="118" class="subheading">Conceptual implementation schematic — not empirical results; phases are not to scale</text>
+
+  <text x="65" y="188" class="label">Information order within block t</text>
+  <g id="opening-state">
+    <rect x="65" y="220" width="380" height="330" class="box"/>
+    <text x="90" y="262" class="label">1  Opening state</text>
+    <text x="90" y="309">P = DEX pool.price</text>
+    <text x="90" y="348">m = CEX ref.m</text>
+    <text x="90" y="387">f⁻ = fee before update</text>
+    <text x="90" y="440" class="small">Previous close, or initialization</text>
+    <text x="90" y="476" class="small">No current-block innovation yet</text>
+    <text x="90" y="512" class="small">Prices: token1 per token0</text>
+  </g>
+  <path d="M 453 385 L 481 385" class="arrow"/>
+  <g id="signal-construction">
+    <rect x="495" y="220" width="380" height="330" class="signal"/>
+    <text x="520" y="262" class="label">2  Observe and smooth</text>
+    <text x="520" y="309">g = |ln P − ln m|</text>
+    <text x="520" y="348">b⁻ = −ln(1 − f⁻)</text>
+    <text x="520" y="387">B = max(0, g − b⁻)</text>
+    <text x="520" y="440">B̂ = EWMA(B), or raw B</text>
+    <text x="520" y="476">z = B̂ / ln(1.0001)</text>
+    <text x="520" y="512" class="small">z: continuous price-tick units</text>
+  </g>
+  <path d="M 883 385 L 911 385" class="arrow"/>
+  <g id="fee-commit">
+    <rect x="925" y="220" width="380" height="330" class="box"/>
+    <text x="950" y="262" class="label">3  Commit current fee</text>
+    <text x="950" y="309">Target = k_basis × z</text>
+    <text x="950" y="348">Deadband and step limit</text>
+    <text x="950" y="387">Clip to [f_min, f_max]</text>
+    <text x="950" y="440">f = current applied fee</text>
+    <text x="950" y="476" class="small">Same fee for both directions</text>
+    <text x="950" y="512" class="small">No recomputation of B using f</text>
+  </g>
+  <path d="M 1313 385 L 1341 385" class="arrow"/>
+  <g id="within-block">
+    <rect x="1355" y="220" width="380" height="330" class="box"/>
+    <text x="1380" y="262" class="label">4  Later in this block</text>
+    <text x="1380" y="309">CEX diffusion / arrivals</text>
+    <text x="1380" y="348">Mempool execution / impact</text>
+    <text x="1380" y="387">Close: record P, m, outcomes</text>
+    <text x="1380" y="440" class="small">Actors execute under current f</text>
+    <text x="1380" y="476" class="small">Validated close → next opening</text>
+    <text x="1380" y="512" class="small">No future input to current fee</text>
+  </g>
+
+  <text x="65" y="617" class="label">Two different thresholds — do not label them as the same band</text>
+  <g id="signal-band">
+    <rect x="65" y="650" width="810" height="302" class="signal"/>
+    <text x="95" y="696" class="label">A  Signal threshold: inherited fee f⁻</text>
+    <text x="95" y="741">Signed log ratio ℓ = ln(P / m)</text>
+    <text x="95" y="781">−b⁻ ≤ ℓ ≤ b⁻  →  raw excess B = 0</text>
+    <text x="95" y="821">Equivalent ratio: 1 − f⁻ ≤ P/m ≤ 1/(1 − f⁻)</text>
+    <text x="95" y="871" class="small">Outside: B &gt; 0; at equality: B = 0. No flash-loan term.</text>
+    <text x="95" y="909" class="small">EWMA z can remain positive even when current B is zero.</text>
+  </g>
+  <g id="execution-band">
+    <rect x="925" y="650" width="810" height="302" class="execution"/>
+    <text x="955" y="696" class="label">B  Execution target band: current fee f</text>
+    <text x="955" y="741">m_open = frozen validated opening CEX snapshot</text>
+    <text x="955" y="781">a = 1 + flash_loan_fee;  r = 1 − f</text>
+    <text x="955" y="821">m_open × r/a ≤ P ≤ m_open × a/r</text>
+    <text x="955" y="871" class="small">Includes flash financing; not centred on the later CEX close.</text>
+    <text x="955" y="909" class="small">A target band, not a guarantee of profitable finite-size execution.</text>
+  </g>
+
+  <rect x="65" y="1002" width="1670" height="210" rx="14" fill="#f1f5f9" stroke="#64748b" stroke-width="2"/>
+  <text x="95" y="1046" class="label">Interpretation and limits</text>
+  <text x="95" y="1088">Oracle-assisted proxy for stale-price arbitrage exposure, not private information or measured LVR.</text>
+  <text x="95" y="1127">No trajectories, estimated relationships, policy ranking, shared-seed comparison or causal/predictive evidence.</text>
+  <text x="95" y="1166" class="small">Code map and exact bounded-step formula: docs/jedc_a12_signal_description.md · No manuscript integration.</text>
+</svg>

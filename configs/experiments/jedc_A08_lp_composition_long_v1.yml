@@ -1,0 +1,11 @@
+# Authorized long A08: active/passive20/80,40/60,50/50,60/40,80/20.
+schema_version: 1
+scope: long_13000_3000_v1
+model: Model1
+passive_shares: [0.8, 0.6, 0.5, 0.4, 0.2]
+policies: [toxicity, matched_toxicity]
+seeds: [1501, 1502, 1503]
+blocks: 13000
+start_block: 3000
+workers: 10
+baseline: abm_results/scenarios/jedc_revision_A05_benchmarks/long_13000_3000_parallel8_v1

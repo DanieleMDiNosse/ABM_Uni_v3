@@ -1,0 +1,375 @@
+{
+  "manuscript": "paper/ABM_JEDC.tex",
+  "objects": [
+    {
+      "label": "tab:common_params",
+      "status": "partial_reconstruction",
+      "numerical": [],
+      "generators": [
+        "scripts/run.py"
+      ],
+      "configs": [
+        "configs/scenarios/section4_microstructure_model0_static.yml",
+        "configs/scenarios/section4_microstructure_model0_toxicity.yml",
+        "configs/paper/run_paper_figures_blocksize_configs/model2_static.yml",
+        "configs/paper/run_paper_figures_blocksize_configs/model2_tox.yml",
+        "configs/paper/run_paper_figures_blocksize_configs/model2_vol_dex.yml",
+        "configs/paper/run_paper_figures_blocksize_configs/model2_vol_cex.yml"
+      ],
+      "evidence": [
+        "paper/results_provenance.md"
+      ],
+      "declared_design": "T=13000, skip=3000, B=5; parametri trascritti nel longtable.",
+      "gaps": [
+        "Tabella parametrica nel TeX; configurazione microstructure esplicitamente ricostruita, non input originario certificato.",
+        "Nessuna associazione verificata tra output storico, hash del codice effettivamente eseguito e ambiente originale; nessuna nuova simulazione eseguita in A00."
+      ]
+    },
+    {
+      "label": "fig:microstructure_prices",
+      "status": "graphics_only",
+      "numerical": [
+        "paper/tables/representative_static_price_values.csv",
+        "paper/tables/microstructure_price_zoom_values.csv"
+      ],
+      "generators": [
+        "scripts/analysis/regenerate_paper_figures.py",
+        "scripts/analysis/microstructure_fee_diagnostics.py"
+      ],
+      "configs": [
+        "configs/scenarios/section4_microstructure_model0_static.yml",
+        "configs/scenarios/section4_microstructure_model0_toxicity.yml"
+      ],
+      "evidence": [
+        "paper/tables/microstructure_fee_diagnostics_manifest.json",
+        "paper/tables/regenerate_paper_figures_manifest.json",
+        "paper/tables/microstructure_fee_diagnostics_values.csv"
+      ],
+      "declared_design": "Model0 static e toxicity: seed 10, T=13000, skip=3000, B=5; zoom 5200..5260. Stesso seed non dimostra stessi shock.",
+      "gaps": [
+        "Array originali dei due run non disponibili nelle radici accessibili. Sidecar HTML non conservato; CSV sufficienti a ricostruire i punti, non equivalenza pixel-per-pixel. Il renderer del pannello lungo richiede array oppure immagine di backup; CSV qui congelato non è il suo input automatico.",
+        "Nessuna associazione verificata tra output storico, hash del codice effettivamente eseguito e ambiente originale; nessuna nuova simulazione eseguita in A00."
+      ]
+    },
+    {
+      "label": "fig:microstructure_acf",
+      "status": "graphics_only",
+      "numerical": [
+        "paper/tables/microstructure_acf_values.csv",
+        "paper/tables/microstructure_fee_diagnostics_values.csv"
+      ],
+      "generators": [
+        "scripts/analysis/regenerate_paper_figures.py",
+        "scripts/analysis/microstructure_fee_diagnostics.py"
+      ],
+      "configs": [
+        "configs/scenarios/section4_microstructure_model0_static.yml",
+        "configs/scenarios/section4_microstructure_model0_toxicity.yml"
+      ],
+      "evidence": [
+        "paper/tables/microstructure_fee_diagnostics_manifest.json"
+      ],
+      "declared_design": "ACF lag 1..15 per static/toxicity, seed 10 dichiarato.",
+      "gaps": [
+        "ACF conservata; impossibile ricalcolarla dai soli 61 punti/serie dello zoom. Mancano le serie complete originali dei rendimenti.",
+        "Nessuna associazione verificata tra output storico, hash del codice effettivamente eseguito e ambiente originale; nessuna nuova simulazione eseguita in A00."
+      ]
+    },
+    {
+      "label": "fig:pnl_heatmap",
+      "status": "graphics_only",
+      "numerical": [
+        "paper/tables/pnl_heatmap_values.csv"
+      ],
+      "generators": [
+        "scripts/analysis/run_paper_figures.py",
+        "scripts/analysis/pnl_heatmap.py",
+        "scripts/analysis/regenerate_paper_figures.py"
+      ],
+      "configs": [
+        "configs/scenarios/section4_microstructure_model0_static.yml"
+      ],
+      "evidence": [
+        "paper/results_provenance.md",
+        "paper/images/analysis/html/pnl_heatmap.html",
+        "docs/provenance/jedc_a00_historical_code/scripts/analysis/pnl_heatmap.py",
+        "docs/provenance/jedc_a00_historical_code/scripts/analysis/run_paper_figures.py",
+        "docs/provenance/jedc_a00_historical_code/scripts/analysis/common.py"
+      ],
+      "declared_design": "3 modelli x 4 fee x 100 seed dichiarati. Nota storica associa commit 95b88ea3e838de999d0813b736b3d636b6fceb36 e comando senza seed-base esplicito.",
+      "gaps": [
+        "CSV derivato da HTML, non tabella per replica; HTML originale ora assente. Il fallback CSV del renderer preserva celle/annotazioni, non ricostruisce le simulazioni.",
+        "La nota storica dice mean ± sd; nel commit documentato il generatore usa np.std(vals), non SEM. Il manoscritto dice mean ± SE. La corrispondenza output/versione non è certificata e le repliche mancano: non interpretare automaticamente le annotazioni come SE.",
+        "Il runner corrente include policy aggiuntive e non va eseguito ai default come replica del disegno sottomesso.",
+        "Nessuna associazione verificata tra output storico, hash del codice effettivamente eseguito e ambiente originale; nessuna nuova simulazione eseguita in A00."
+      ]
+    },
+    {
+      "label": "tab:routing_fee_summary",
+      "status": "partial_reconstruction",
+      "numerical": [
+        "paper/tables/routing_fee_summary_values.csv",
+        "paper/tables/fee_summary_values.csv"
+      ],
+      "generators": [
+        "scripts/analysis/run_paper_figures.py",
+        "scripts/analysis/scalar_heatmaps.py",
+        "scripts/analysis/common.py"
+      ],
+      "configs": [
+        "configs/scenarios/section4_microstructure_model0_static.yml"
+      ],
+      "evidence": [
+        "paper/results_provenance.md"
+      ],
+      "declared_design": "12 righe aggregate, mean ± SE e 100 seed dichiarati nel manoscritto.",
+      "gaps": [
+        "CSV aggregato conservato, ma non contiene identità/risultati dei seed né provenienza riga-per-replica.",
+        "Nessun generatore corrente individuato che scriva precisamente routing_fee_summary_values.csv; i moduli indicati generano le quantità a monte, non una catena storica completa.",
+        "Nessuna associazione verificata tra output storico, hash del codice effettivamente eseguito e ambiente originale; nessuna nuova simulazione eseguita in A00.",
+        "Lo stesso commit documentato è recuperabile, ma non certifica che la tabella routing sia stata prodotta da quella versione."
+      ]
+    },
+    {
+      "label": "tab:arb_detailed",
+      "status": "unresolved",
+      "numerical": [],
+      "generators": [
+        "scripts/run.py",
+        "scripts/analysis/common.py"
+      ],
+      "configs": [
+        "configs/scenarios/section4_microstructure_model0_static.yml"
+      ],
+      "evidence": [],
+      "declared_design": "3 modelli x 4 fee; mean e sd dichiarati nel caption, senza n nella tabella.",
+      "gaps": [
+        "Valori conservati solo nel TeX; nessun artefatto numerico indipendente o generatore preciso della tabella identificato.",
+        "Il config indicato è un candidato coerente con la tabella parametri, non un input storico verificato.",
+        "Nessuna associazione verificata tra output storico, hash del codice effettivamente eseguito e ambiente originale; nessuna nuova simulazione eseguita in A00."
+      ]
+    },
+    {
+      "label": "fig:model2_blocksize_ratio",
+      "status": "graphics_only",
+      "numerical": [
+        "paper/tables/model2_blocksize_ratio_values.csv",
+        "paper/tables/run_paper_figures_blocksize_sources/model2_static/lvr_vs_blocksize/static_flow_model2_static_runs50_B2to16_seed10_step1_6/dLVR_over_dFees_summary.csv",
+        "paper/tables/run_paper_figures_blocksize_sources/model2_tox/lvr_vs_blocksize/toxicity_flow_model2_tox_runs50_B2to16_seed10_step1_2/dLVR_over_dFees_summary.csv",
+        "paper/tables/run_paper_figures_blocksize_sources/model2_vol_dex/lvr_vs_blocksize/volatility_dex_flow_model2_vol_dex_runs50_B2to16_seed10_step1_2/dLVR_over_dFees_summary.csv",
+        "paper/tables/run_paper_figures_blocksize_sources/model2_vol_cex/lvr_vs_blocksize/volatility_cex_flow_model2_vol_cex_runs50_B2to16_seed10_step1_2/dLVR_over_dFees_summary.csv"
+      ],
+      "generators": [
+        "scripts/analysis/plot_model2_lvr_ratio_combined.py",
+        "scripts/LVR_vs_blocksize.py",
+        "scripts/analysis/run_paper_figures.py"
+      ],
+      "configs": [
+        "configs/paper/run_paper_figures_blocksize_configs/model2_static.yml",
+        "configs/paper/run_paper_figures_blocksize_configs/model2_tox.yml",
+        "configs/paper/run_paper_figures_blocksize_configs/model2_vol_dex.yml",
+        "configs/paper/run_paper_figures_blocksize_configs/model2_vol_cex.yml"
+      ],
+      "evidence": [
+        "paper/tables/model2_blocksize_ratio_combined_manifest.json"
+      ],
+      "declared_design": "Model2, quattro policy, B=2..16, 50 run, seed10 step1 dichiarati nei nomi; n nei summary conta osservazioni aggregate, non repliche indipendenti.",
+      "gaps": [
+        "Summary conservati: permettono il confronto numerico aggregato, non la ricostruzione dei singoli seed.",
+        "Percorsi assoluti storici non accessibili; corrispondenza con copie locali verificata esplicitamente senza modificare le stringhe originarie.",
+        "Il renderer corrente sa leggere il CSV aggregato a quattro regimi; il rebuild automatico da summary tenta anche linear_asymmetric, assente. Separare rendering del CSV conservato e ricostruzione dei dati.",
+        "Nessuna associazione verificata tra output storico, hash del codice effettivamente eseguito e ambiente originale; nessuna nuova simulazione eseguita in A00."
+      ]
+    },
+    {
+      "label": "fig:delta_lvr_vsd_blocksize",
+      "status": "graphics_only",
+      "numerical": [
+        "paper/tables/model2_delta_lvr_blocksize_values.csv",
+        "paper/tables/run_paper_figures_blocksize_sources/model2_static/lvr_vs_blocksize/static_flow_model2_static_runs50_B2to16_seed10_step1_6/dLVR_summary.csv",
+        "paper/tables/run_paper_figures_blocksize_sources/model2_tox/lvr_vs_blocksize/toxicity_flow_model2_tox_runs50_B2to16_seed10_step1_2/dLVR_summary.csv",
+        "paper/tables/run_paper_figures_blocksize_sources/model2_vol_dex/lvr_vs_blocksize/volatility_dex_flow_model2_vol_dex_runs50_B2to16_seed10_step1_2/dLVR_summary.csv",
+        "paper/tables/run_paper_figures_blocksize_sources/model2_vol_cex/lvr_vs_blocksize/volatility_cex_flow_model2_vol_cex_runs50_B2to16_seed10_step1_2/dLVR_summary.csv"
+      ],
+      "generators": [
+        "scripts/analysis/plot_model2_delta_lvr_combined.py",
+        "scripts/LVR_vs_blocksize.py",
+        "scripts/analysis/run_paper_figures.py"
+      ],
+      "configs": [
+        "configs/paper/run_paper_figures_blocksize_configs/model2_static.yml",
+        "configs/paper/run_paper_figures_blocksize_configs/model2_tox.yml",
+        "configs/paper/run_paper_figures_blocksize_configs/model2_vol_dex.yml",
+        "configs/paper/run_paper_figures_blocksize_configs/model2_vol_cex.yml"
+      ],
+      "evidence": [
+        "paper/tables/model2_delta_lvr_blocksize_combined_manifest.json"
+      ],
+      "declared_design": "Model2, quattro policy, B=2..16, 50 run, seed10 step1 dichiarati nei nomi; n nei summary conta osservazioni aggregate, non repliche indipendenti.",
+      "gaps": [
+        "Summary conservati: permettono il confronto numerico aggregato, non la ricostruzione dei singoli seed.",
+        "Percorsi assoluti storici non accessibili; corrispondenza con copie locali verificata esplicitamente senza modificare le stringhe originarie.",
+        "Il renderer corrente sa leggere il CSV aggregato a quattro regimi; il rebuild automatico da summary tenta anche linear_asymmetric, assente. Separare rendering del CSV conservato e ricostruzione dei dati.",
+        "Nessuna associazione verificata tra output storico, hash del codice effettivamente eseguito e ambiente originale; nessuna nuova simulazione eseguita in A00."
+      ]
+    }
+  ],
+  "freeze_extra": [
+    "core/__init__.py",
+    "core/agents.py",
+    "core/artifacts.py",
+    "core/experiment_design.py",
+    "core/numba_accel.py",
+    "core/uniswapv3_pool.py",
+    "core/utils.py",
+    "docs/jedc_a00_sources.json",
+    "docs/provenance/jedc_a00_historical_code/blobs.json",
+    "docs/provenance/jedc_a00_historical_code/scripts/analysis/common.py",
+    "docs/provenance/jedc_a00_historical_code/scripts/analysis/pnl_heatmap.py",
+    "docs/provenance/jedc_a00_historical_code/scripts/analysis/run_paper_figures.py",
+    "paper/figure_style.yml",
+    "paper/results_provenance.md",
+    "paper/tables/fee_summary_values.csv",
+    "paper/tables/microstructure_acf_values.csv",
+    "paper/tables/microstructure_fee_diagnostics_manifest.json",
+    "paper/tables/microstructure_fee_diagnostics_values.csv",
+    "paper/tables/microstructure_price_zoom_values.csv",
+    "paper/tables/model2_blocksize_ratio_combined_manifest.json",
+    "paper/tables/model2_blocksize_ratio_values.csv",
+    "paper/tables/model2_delta_lvr_blocksize_combined_manifest.json",
+    "paper/tables/model2_delta_lvr_blocksize_values.csv",
+    "paper/tables/pnl_heatmap_values.csv",
+    "paper/tables/regenerate_paper_figures_manifest.json",
+    "paper/tables/representative_static_price_values.csv",
+    "paper/tables/routing_fee_summary_values.csv",
+    "paper/tables/run_paper_figures_blocksize_sources/model2_static/lvr_vs_blocksize/static_flow_model2_static_runs50_B2to16_seed10_step1_6/dLVR_over_dFees_summary.csv",
+    "paper/tables/run_paper_figures_blocksize_sources/model2_static/lvr_vs_blocksize/static_flow_model2_static_runs50_B2to16_seed10_step1_6/dLVR_summary.csv",
+    "paper/tables/run_paper_figures_blocksize_sources/model2_tox/lvr_vs_blocksize/toxicity_flow_model2_tox_runs50_B2to16_seed10_step1_2/dLVR_over_dFees_summary.csv",
+    "paper/tables/run_paper_figures_blocksize_sources/model2_tox/lvr_vs_blocksize/toxicity_flow_model2_tox_runs50_B2to16_seed10_step1_2/dLVR_summary.csv",
+    "paper/tables/run_paper_figures_blocksize_sources/model2_vol_cex/lvr_vs_blocksize/volatility_cex_flow_model2_vol_cex_runs50_B2to16_seed10_step1_2/dLVR_over_dFees_summary.csv",
+    "paper/tables/run_paper_figures_blocksize_sources/model2_vol_cex/lvr_vs_blocksize/volatility_cex_flow_model2_vol_cex_runs50_B2to16_seed10_step1_2/dLVR_summary.csv",
+    "paper/tables/run_paper_figures_blocksize_sources/model2_vol_dex/lvr_vs_blocksize/volatility_dex_flow_model2_vol_dex_runs50_B2to16_seed10_step1_2/dLVR_over_dFees_summary.csv",
+    "paper/tables/run_paper_figures_blocksize_sources/model2_vol_dex/lvr_vs_blocksize/volatility_dex_flow_model2_vol_dex_runs50_B2to16_seed10_step1_2/dLVR_summary.csv",
+    "pyproject.toml",
+    "scripts/LVR_vs_blocksize.py",
+    "scripts/__init__.py",
+    "scripts/analysis/__init__.py",
+    "scripts/analysis/audit_jedc_provenance.py",
+    "scripts/analysis/common.py",
+    "scripts/analysis/microstructure_fee_diagnostics.py",
+    "scripts/analysis/paper_figure_style.py",
+    "scripts/analysis/plot_model2_delta_lvr_combined.py",
+    "scripts/analysis/plot_model2_lvr_ratio_combined.py",
+    "scripts/analysis/pnl_heatmap.py",
+    "scripts/analysis/regenerate_paper_figures.py",
+    "scripts/analysis/run_paper_figures.py",
+    "scripts/analysis/scalar_heatmaps.py",
+    "scripts/analysis/volatility_conditioned.py",
+    "scripts/analyze_experiment_design.py",
+    "scripts/build_experiment_design_dashboard.py",
+    "scripts/build_parameter_surface_nd_pnl_fee_dashboard.py",
+    "scripts/profile_simulation.py",
+    "scripts/run.py",
+    "scripts/run_experiment_design.py",
+    "scripts/run_multiple.py",
+    "scripts/run_parameter_surface_nd_pnl_fee_dashboard.py",
+    "scripts/sigma_calibration.py",
+    "scripts/stylized_facts_report.py",
+    "scripts/visualize_distributions.py",
+    "tests/test_jedc_provenance.py",
+    "abm_results/scenarios/section4_microstructure_diagnostics/runs/static_seed10_T13000/metadata.json",
+    "abm_results/scenarios/section4_microstructure_diagnostics/runs/static_seed10_T13000/config_snapshot.yml",
+    "abm_results/scenarios/section4_microstructure_diagnostics/runs/static_seed10_T13000/output_data/dex_price_end_of_block.npy",
+    "abm_results/scenarios/section4_microstructure_diagnostics/runs/static_seed10_T13000/output_data/cex_dex_spread_end_of_block.npy",
+    "abm_results/scenarios/section4_microstructure_diagnostics/runs/toxicity_seed10_T13000/metadata.json",
+    "abm_results/scenarios/section4_microstructure_diagnostics/runs/toxicity_seed10_T13000/config_snapshot.yml",
+    "abm_results/scenarios/section4_microstructure_diagnostics/runs/toxicity_seed10_T13000/output_data/dex_price_end_of_block.npy",
+    "abm_results/scenarios/section4_microstructure_diagnostics/runs/toxicity_seed10_T13000/output_data/cex_dex_spread_end_of_block.npy"
+  ],
+  "summary_checks": [
+    {
+      "table": "paper/tables/model2_blocksize_ratio_values.csv",
+      "source_marker": "run_paper_figures_blocksize_sources/",
+      "local_source_root": "paper/tables/run_paper_figures_blocksize_sources",
+      "median_column": "median_R"
+    },
+    {
+      "table": "paper/tables/model2_delta_lvr_blocksize_values.csv",
+      "source_marker": "run_paper_figures_blocksize_sources/",
+      "local_source_root": "paper/tables/run_paper_figures_blocksize_sources",
+      "median_column": "median_delta_lvr"
+    }
+  ],
+  "search_roots": [
+    {
+      "path": "/mnt/external",
+      "candidates": [
+        "abm_results/scenarios/section4_microstructure_diagnostics/runs/static_seed10_T13000/output_data",
+        "abm_results/scenarios/section4_microstructure_diagnostics/runs/toxicity_seed10_T13000/output_data",
+        "paper/images/analysis/html/pnl_heatmap.html",
+        "paper/images/analysis/html/dex_share_barplot.html",
+        "paper/images/analysis/html/fee_value_barplot.html",
+        "paper/images/analysis/html/mean_fee_barplot.html",
+        "configs/scenarios/model0_static.yml",
+        "paper/tables/run_paper_figures_blocksize_sources"
+      ]
+    },
+    {
+      "path": "/mnt/external/Backup/repositories/ABM_Uni_v3",
+      "candidates": [
+        "abm_results/scenarios/section4_microstructure_diagnostics/runs/static_seed10_T13000/output_data",
+        "abm_results/scenarios/section4_microstructure_diagnostics/runs/toxicity_seed10_T13000/output_data",
+        "paper/images/analysis/html/pnl_heatmap.html",
+        "paper/images/analysis/html/dex_share_barplot.html",
+        "paper/images/analysis/html/fee_value_barplot.html",
+        "paper/images/analysis/html/mean_fee_barplot.html",
+        "configs/scenarios/model0_static.yml",
+        "paper/tables/run_paper_figures_blocksize_sources"
+      ]
+    },
+    {
+      "path": "/mnt/external/Documents/repositories/ABM_Uni_v3",
+      "candidates": [
+        "abm_results/scenarios/section4_microstructure_diagnostics/runs/static_seed10_T13000/output_data",
+        "abm_results/scenarios/section4_microstructure_diagnostics/runs/toxicity_seed10_T13000/output_data",
+        "paper/images/analysis/html/pnl_heatmap.html",
+        "paper/images/analysis/html/dex_share_barplot.html",
+        "paper/images/analysis/html/fee_value_barplot.html",
+        "paper/images/analysis/html/mean_fee_barplot.html",
+        "configs/scenarios/model0_static.yml",
+        "paper/tables/run_paper_figures_blocksize_sources"
+      ]
+    },
+    {
+      "path": "/home/danieledinosse/repositories/ABM_Uni_v3",
+      "candidates": [
+        "abm_results/scenarios/section4_microstructure_diagnostics/runs/static_seed10_T13000/output_data",
+        "abm_results/scenarios/section4_microstructure_diagnostics/runs/toxicity_seed10_T13000/output_data",
+        "paper/images/analysis/html/pnl_heatmap.html",
+        "paper/images/analysis/html/dex_share_barplot.html",
+        "paper/images/analysis/html/fee_value_barplot.html",
+        "paper/images/analysis/html/mean_fee_barplot.html",
+        "configs/scenarios/model0_static.yml",
+        "paper/tables/run_paper_figures_blocksize_sources"
+      ]
+    },
+    {
+      "path": "/mnt/external/scenarios",
+      "candidates": [
+        "section4_microstructure_diagnostics",
+        "model2_static",
+        "model2_tox",
+        "model2_vol_dex",
+        "model2_vol_cex"
+      ]
+    }
+  ],
+  "notes": [
+    "Classificazioni valutate manualmente e conservativamente; disponibilità e hash misurati dallo script. graphics_only significa evidenza sufficiente a ricostruire i dati grafici, non rendering eseguito in A00.",
+    "I file core/scripts congelati sono codice corrente osservato, non la certificazione della versione produttrice.",
+    "La baseline è separata dai futuri run di revisione: usare nuove radici e config_name jedc_revision_Axx_*. Nessun nuovo run approvato da A00.",
+    "Non vengono cercati file al di fuori delle radici documentate; disco esterno non montato non significa originali inesistenti.",
+    "Il commit storico documentato 95b88ea3e838de999d0813b736b3d636b6fceb36 è presente nel database Git: conservati tre sorgenti testuali da git show. Recuperabilità del codice non certifica il legame con gli output.",
+    "Il generatore heatmap di quel commit usa np.std(vals), a differenza delle etichette SE del JEDC; verifica inferenziale rinviata alle repliche e ad A04/A05."
+  ]
+}

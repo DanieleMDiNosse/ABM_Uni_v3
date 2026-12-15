@@ -1,0 +1,112 @@
+{
+  "a09_interaction_off_minus_on": {
+    "interaction_MCSE": 1.0799610900488452,
+    "interaction_SD": 3.415136828912555,
+    "interaction_mean": -0.1249749054785752
+  },
+  "archive_root": "abm_results/scenarios/jedc_revision_feller_v2_32w_20261124",
+  "benchmarks_frozen": {
+    "Model0": {
+      "criterion": "max_mean_ordinary_H_y_then_lower_bps",
+      "matched_fees": {
+        "toxicity": 0.002239372641097338,
+        "volatility_cex": 0.00014834777737164948,
+        "volatility_dex": 0.0016192649216594268
+      },
+      "selected_static": "static_100bps"
+    },
+    "Model1": {
+      "criterion": "max_mean_ordinary_H_y_then_lower_bps",
+      "matched_fees": {
+        "toxicity": 0.0004518246601514069,
+        "volatility_cex": 0.00014834713338570532,
+        "volatility_dex": 0.0001635185409323282
+      },
+      "selected_static": "static_100bps"
+    }
+  },
+  "evaluation_seeds": [
+    22001,
+    22002,
+    22003,
+    22004,
+    22005,
+    22006,
+    22007,
+    22008,
+    22009,
+    22010
+  ],
+  "git_head": "e3ab366c4c70a94574d1ad3e38c3f2209ea83ce8",
+  "microstructure": {
+    "acf1_static": -0.47344077915148775,
+    "acf1_toxicity": -0.030566595041552822,
+    "inset_window": [
+      9346,
+      9354
+    ],
+    "max_tox_half_band_bps": 74.63407917819649,
+    "seed": 22001,
+    "zoom_window": [
+      9340,
+      9400
+    ]
+  },
+  "n_seeds": 10,
+  "outputs": {
+    "feller_microstructure_zoom_seed22001.csv": "bccafcc24bd3bb6dd6b15b24776b882eebd81f5321c3ffd411832a353a8170dc",
+    "jedc_a05_joint_Model1.pdf": "1ebeca3718b0ce0cdea8671546736427eabf3e60124b8fc5e44494df1815e9c5",
+    "jedc_a05_joint_Model1.png": "ca28ec97125bf05157ee354d7ad99862ab56e73ff304a8a4e4ccd10b06133c95",
+    "jedc_a06b_noise_elasticity.pdf": "3629149b8794be84289acf653ab8497084734713f7f785f9b5c3621743fd55bf",
+    "jedc_a06b_noise_elasticity.png": "d93211d7e57a3d5ff3efe94ce20c9cec2d77a76abe88297aedef303d75bf281b",
+    "jedc_a08_composition.pdf": "08dd103d8e4317dea491d5884c9f69d40ab32baabd185e921a56b422800fd421",
+    "jedc_a08_composition.png": "745ac40152e5f843a6dfbc36d3981eecf5343b184100b24c1558feac91c4ee87",
+    "jedc_a09_impact_contrasts.pdf": "78c6f6d3c1834346142e518b19b7c1ea52ac2566909c6b901b13fa5dd1388b48",
+    "jedc_a09_impact_contrasts.png": "7d0763228d891fb5369b529f2e4a86715f25c077eb68567531661aa678d7d1bc",
+    "jedc_a12_microstructure_band_visibility.pdf": "c590e6600221fa4efb1ab81618d50f37716225be2cd9f389961af233a4244ae6",
+    "jedc_a12_microstructure_band_visibility.png": "d1a91ce2121f3a06dd904c21fee09eec5753178fde5986bb1e1d058afcc9d893",
+    "jedc_a12_signal_lvr_diagnostics.pdf": "c57cc426f85de67deef3e247c0b147b0c121d1b9794cc44e029d15eede805638",
+    "jedc_a12_signal_lvr_diagnostics.png": "64dde24d0b817e94b8ad17703a544e23fb6a7294bb936faff5cd9bcdde6486e0",
+    "jedc_sec42_pnl_heatmap.pdf": "c7e6c44517b4024166d554cf44cef33c88bde85713d1e0041ece70eeca44f915",
+    "jedc_sec42_pnl_heatmap.png": "6eab92e0c7404d1a122317b2194d831a40ae8f55147e840ea01169e1612a9042",
+    "jedc_sec44_blocksize_dlvr.pdf": "d2b2aeb0725a173c5de2f244e305c9d517083346092b703d153ec4ccf1e4e74a",
+    "jedc_sec44_blocksize_dlvr.png": "8c2f3e6a9db97be79a68c0508c27f6253c29db1a92382a0ecba3a76a0682b375",
+    "jedc_sec44_blocksize_ratio.pdf": "5396c4b84b1b04be573de29b3915c260dbbca8ef4916fb694980dd592f60d5e3",
+    "jedc_sec44_blocksize_ratio.png": "2c0c474ff554934223f2f7a2b7298f5b66034212e1a3dd36b2a37d654d46eea0",
+    "mechanism_a05_joint_frontier_Model1.csv": "d79f5300d7d83b47321f48e7b3113a0d43d910034c67d72329ca93b37bf93dd3",
+    "mechanism_a05_paired_vs_matched.csv": "9bee3d44f04ec93f25f8bd83a445fc7089f3cba135a03e25ab959800b4a2a8f7",
+    "mechanism_a06_paired_vs_matched.csv": "4a28f81f4de471fb76e205e395374072e24c90cd69a79b4c21f6fb946749610c",
+    "mechanism_a06b_gap_vs_matched.csv": "34de893ac6e67db99a8721a47d4df5db80847176de38ea743a63519204f5d8e3",
+    "mechanism_a09_interaction.csv": "0821de28b922cb404b797eb7ff755f14ed8382064b2931fc60a2fa915c1d9920",
+    "mechanism_a12_signal_correlations.csv": "9aafdb224f6fe291642c74da00dbd031e55c11aa9c21ffcd058108f977d76ad2",
+    "mechanism_a12_signal_correlations.tex": "fabf2e24e0b15cd6d608a7d5f97857f011db06a23c5d32b1c7e9b9896afe69c0",
+    "mechanism_composition_impact.csv": "05e6f61aba9acc46a0b7720116a78bc753f8758f1901109cf4475115f691071d",
+    "mechanism_composition_impact.tex": "300263d5c0fe5add94a23d784ea6e3150c2627f877ef0098001b441b22e69642",
+    "mechanism_demand.csv": "56b81c1bbefc4beb088a553063c8d62bb2bd7a9f326de5a4717f592f67418986",
+    "mechanism_demand.tex": "574f4538d2d8ada0dd5e727a7f862cf9a37f66812a3a76207353a7dca9ea5bd4",
+    "mechanism_jit.csv": "0ede80d2414a9a5525a1895a0cfd1d17e900e631ee31b41e2bc2a218f5ce674b",
+    "mechanism_jit.tex": "228d29779240edf410adb128b93cb61cf202b4baf9829f1892fe49518f38ddc6",
+    "mechanism_sec42_arb.csv": "ab22a0bc42b6f8d62fef608b4566efc6d1d22b1e08480924c83345faedb8be95",
+    "mechanism_sec42_arb.tex": "8a9454dec29bdd640dc337022f84f3635cfc16481a963e415a14eafdac7db773",
+    "mechanism_sec42_routing.csv": "194d3e3bfb67f6dfbcbead441210978b711d0a36d470826b35f59a3990815114",
+    "mechanism_sec42_routing.tex": "0293e2801668cc55efc3c3075508793d55253d049753255b6123fc1ebda4e784",
+    "mechanism_static_grid.csv": "24189ce803f5e874d0462166d83253087c665b45c14918b4f5613c5bd216e5c0",
+    "mechanism_static_grid.tex": "f0b13b2a7da2a63e8c8a2c20e5dc188526a0147a74a51ef8d547203f5bfa764c",
+    "microstructure_acf_static_vs_toxicity_large.pdf": "da42a62f7061f309c919420d4f88e39371347a06936d2834c92432b21afb4b8f",
+    "microstructure_acf_static_vs_toxicity_large.png": "69e33897a7b66da317c600f20bfcf5510ce70e377dea9a458d393ff08db5dee6",
+    "representative_static_price_large.pdf": "a3cc3235e20c7692021d8624698e68d942f5f4ba4b2fe2e2f70bf15610025360",
+    "representative_static_price_large.png": "3cd986f2dc1e4e24eacca15ee6531ec131b7515590db21a4235a210291afd394"
+  },
+  "schema": "feller_paper_assets_v3_unified",
+  "supp_crosscheck": {
+    "checked_cells": 90,
+    "exact_max_err": 1.972111363102158e-11,
+    "fee_valuation_max_err": 1.4308996867384849e-05
+  },
+  "supp_root": "abm_results/scenarios/jedc_feller_supplemental_v1_20261124",
+  "verified_inputs_count": 85,
+  "window": [
+    3000,
+    13000
+  ]
+}

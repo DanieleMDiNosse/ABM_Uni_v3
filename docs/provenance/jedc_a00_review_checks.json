@@ -1,0 +1,19 @@
+{
+  "scope": "supplemental_review_not_historical_simulation_replication",
+  "routing_rows_verified": 12,
+  "mean_se_pairs_verified": 53,
+  "fee_total_rows_verified": 12,
+  "maximum_absolute_additivity_error": 2.2737367544323206e-13,
+  "heatmap_cells": 36,
+  "heatmap_nonempty": 24,
+  "sources": {
+    "paper/ABM_JEDC.tex": "b598c2a61227d430b700ff07d80100a7cf984312992e07b463d7b1a61fd38698",
+    "paper/tables/routing_fee_summary_values.csv": "961ee5260756e4ea9b997764b96b90e5de78ac90cd02c98176e5e2195bdd8cb0",
+    "paper/tables/pnl_heatmap_values.csv": "4785cfbd60792f233f02247d9dc9548235294f9b28c04d7c5529be3c6ae7caf6"
+  },
+  "limitations": [
+    "Rounding agreement is not historical run provenance.",
+    "PNG versus CSV rendering identity not verified.",
+    "Does not verify original interpretation of SE."
+  ]
+}

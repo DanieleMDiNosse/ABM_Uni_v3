@@ -1,0 +1,12 @@
+schema_version: 1
+scope: horizon_screening_not_final
+source_scenario: configs/scenarios/jedc_revision_A05_benchmark_pilot.yml
+prior_design: configs/experiments/jedc_A05_benchmark_pilot.yml
+models: [Model1, Model0]
+seeds: [410, 411, 412]
+static_bps: [1, 30, 100]
+dynamic_policies: [volatility_dex, volatility_cex, toxicity]
+horizons: [40, 200, 600]
+burnin_fractions: [0.0, 0.2, 0.5]
+band_blocks: 200
+max_workers: 4

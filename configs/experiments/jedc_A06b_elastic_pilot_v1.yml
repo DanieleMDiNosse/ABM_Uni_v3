@@ -1,0 +1,11 @@
+schema_version: 1
+scope: pilot_200_40_v1
+model: Model1
+noise_share: 0.5
+policies: [toxicity, matched_toxicity, static_1bps]
+sensitivities: [zero, half_at_10bps, tenth_at_10bps]
+seeds: [1109]
+blocks: 200
+start_block: 40
+workers: 2
+baseline: abm_results/scenarios/jedc_revision_A05_benchmarks/long_13000_3000_parallel8_v1
