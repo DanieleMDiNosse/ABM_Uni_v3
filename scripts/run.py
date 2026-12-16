@@ -25,8 +25,12 @@ from dataclasses import dataclass
 import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
+from core.betancourt_fees import (
+    betancourt_stationary_optimal_fees,
+    expected_trade_notional_y as _expected_trade_notional_y,
+)
 from core.jit import AtomicJITCheckpoint, choose_jit_liquidity
-from core.noise_demand import noise_arrival_rate
+from core.noise_demand import directional_noise_arrival_rates, noise_arrival_rate
 
 PLOTLY_STATIC_WARNING_EMITTED = False
 _DEFAULT_GRID_STYLE = dict(showgrid=True, gridcolor="#e1e1e1", gridwidth=1)
@@ -34,27 +38,31 @@ _DEFAULT_GRID_STYLE = dict(showgrid=True, gridcolor="#e1e1e1", gridwidth=1)
 
 def _linear_asymmetric_fee_targets(
     *,
-    base_fee: float,
-    slope: float,
     dex_price: float,
     oracle_price: float,
+    L_active: float,
+    expected_trade_notional_y: float,
+    noise_fee_kappa: float,
     f_min: float,
     f_max: float,
 ) -> tuple[float, float, float]:
-    """Leandro-style linear asymmetric fees from signed DEX/oracle mispricing.
+    """Baggiani-Herdegen-Sánchez-Betancourt (arXiv:2506.02869v3) optimal fees.
 
-    The repository price convention is token1 per token0. When the DEX price is
-    above the oracle, token0 is expensive on the DEX and the adverse-selection
-    direction is X_to_Y (trader sells token0 into the pool), so that directional
-    input fee is raised. When the DEX price is below the oracle, Y_to_X is the
-    adverse-selection direction and its input fee is raised.
-
-    Returns ``(fee_x_to_y, fee_y_to_x, log_dex_minus_log_oracle)``.
+    Computes the stationary unbounded limit (tau -> inf, N -> inf, phi = 0) of
+    Theorems 4.1 and 6.1 mapped algebraically to non-negative Uniswap v3 input
+    fees ``(fee_x_to_y, fee_y_to_x)`` and returns
+    ``(fee_x_to_y, fee_y_to_x, log_dex_minus_log_oracle)``.
     """
-    log_gap = math.log(max(float(dex_price), 1e-18)) - math.log(max(float(oracle_price), 1e-18))
-    fee_x_to_y = clamp(float(base_fee) + float(slope) * log_gap, f_min, f_max)
-    fee_y_to_x = clamp(float(base_fee) - float(slope) * log_gap, f_min, f_max)
-    return fee_x_to_y, fee_y_to_x, log_gap
+    quote = betancourt_stationary_optimal_fees(
+        dex_price=dex_price,
+        oracle_price=oracle_price,
+        L_active=L_active,
+        expected_trade_notional_y=expected_trade_notional_y,
+        noise_fee_kappa=noise_fee_kappa,
+        f_min=f_min,
+        f_max=f_max,
+    )
+    return quote.fee_x_to_y, quote.fee_y_to_x, quote.log_gap
 
 
 def _normalize_optional_bool(value: Any, *, name: str) -> Optional[bool]:
@@ -222,6 +230,8 @@ def plotting_results(
     max_lag_blocks: int = 15,
     max_lag_micro: int = 15,
     plot_max_points: Optional[int] = None,
+    fee_x_to_y_series: Optional[List[float]] = None,
+    fee_y_to_x_series: Optional[List[float]] = None,
 ) -> None:
     """
     Save Plotly figures summarizing a simulation run (including ACF diagnostics).
@@ -391,6 +401,12 @@ def plotting_results(
     lp_lvr_total_series_v = lp_lvr_total_series[s0:]
     dex_notional_y_series_v = dex_notional_y_series[s0:]
     fee_series_v = fee_series[s0:]
+    fee_x_to_y_series_v = (
+        fee_x_to_y_series[s0:] if fee_x_to_y_series is not None else fee_series_v
+    )
+    fee_y_to_x_series_v = (
+        fee_y_to_x_series[s0:] if fee_y_to_x_series is not None else fee_series_v
+    )
     fee_sigma_series_v = fee_sigma_series[s0:]
     fee_basis_ticks_series_v = fee_basis_ticks_series[s0:]
     fee_signal_series_v = fee_signal_series[s0:]
@@ -1567,14 +1583,18 @@ def plotting_results(
     elif fee_mode == "lvr_fee_ewma":
         secondary_vals_full = fee_signal_series_v
         secondary_label = "EWMA(dLVR - dFees) / notional"
+    elif fee_mode == "linear_asymmetric":
+        secondary_vals_full = fee_signal_series_v
+        secondary_label = "Signed log(DEX/CEX) gap"
     else:
         secondary_vals_full = fee_signal_series_v
         secondary_label = "Controller signal"
 
-    # Volatility and toxicity schedules are evaluated from pre-block state and
-    # applied immediately at the block open, so their signal and fee are already
-    # time-aligned. The LVR feedback schedule is an ex-post artifact based on
-    # realized block outcomes, so it remains one block delayed for causality.
+    # Volatility, toxicity, and Betancourt directional schedules are evaluated
+    # from pre-block state and applied immediately at the block open, so their
+    # signal and fee are already time-aligned. The LVR feedback schedule is an
+    # ex-post artifact based on realized block outcomes, so it remains one
+    # block delayed for causality.
     if fee_mode == "lvr_fee_ewma" and len(steps_list) > 1:
         steps_fee_plot = steps_list[:-1]
         fee_plot = fee_series_v[1:]
@@ -1584,20 +1604,50 @@ def plotting_results(
         steps_fee_plot = steps_list
         fee_plot = fee_series_v
         secondary_vals_plot = secondary_vals_full
-        fee_label = "Fee (applied at block open)" if fee_mode in ("volatility_cex", "volatility_dex", "toxicity") else "Fee"
+        fee_label = (
+            "Fee (applied at block open)"
+            if fee_mode in ("volatility_cex", "volatility_dex", "toxicity", "linear_asymmetric")
+            else "Fee"
+        )
 
-    fig7.add_trace(
-        go.Scatter(
-            x=steps_fee_plot,
-            y=fee_plot,
-            mode="lines",
-            name=fee_label,
-            line=dict(width=1.8),
-        ),
-        row=1,
-        col=1,
-        secondary_y=False,
-    )
+    if fee_mode == "linear_asymmetric":
+        fig7.add_trace(
+            go.Scatter(
+                x=steps_fee_plot,
+                y=fee_x_to_y_series_v,
+                mode="lines",
+                name="X→Y fee (sell token0; block open)",
+                line=dict(width=1.8),
+            ),
+            row=1,
+            col=1,
+            secondary_y=False,
+        )
+        fig7.add_trace(
+            go.Scatter(
+                x=steps_fee_plot,
+                y=fee_y_to_x_series_v,
+                mode="lines",
+                name="Y→X fee (buy token0; block open)",
+                line=dict(width=1.8),
+            ),
+            row=1,
+            col=1,
+            secondary_y=False,
+        )
+    else:
+        fig7.add_trace(
+            go.Scatter(
+                x=steps_fee_plot,
+                y=fee_plot,
+                mode="lines",
+                name=fee_label,
+                line=dict(width=1.8),
+            ),
+            row=1,
+            col=1,
+            secondary_y=False,
+        )
     fig7.add_trace(
         go.Scatter(
             x=steps_fee_plot,
@@ -1611,7 +1661,12 @@ def plotting_results(
         secondary_y=True,
     )
     # Empirical distribution of fees with mean/median/percentile markers
-    fee_series_arr = np.asarray(fee_series_v, dtype=float)
+    fee_dist_source = (
+        list(fee_x_to_y_series_v) + list(fee_y_to_x_series_v)
+        if fee_mode == "linear_asymmetric"
+        else fee_series_v
+    )
+    fee_series_arr = np.asarray(fee_dist_source, dtype=float)
     fee_has_data = fee_series_arr.size > 0
     fee_mean = float(np.mean(fee_series_arr)) if fee_has_data else 0.0
     fee_median = float(np.median(fee_series_arr)) if fee_has_data else 0.0
@@ -1631,8 +1686,12 @@ def plotting_results(
     hist_yref = "y3 domain"
     fig7.add_trace(
         go.Histogram(
-            x=fee_series_v,
-            name="Fee distribution",
+            x=fee_dist_source,
+            name=(
+                "Directional fee distribution (X→Y & Y→X)"
+                if fee_mode == "linear_asymmetric"
+                else "Fee distribution"
+            ),
             marker_color="#1f77b4",
             opacity=0.75,
         ),
@@ -1698,9 +1757,14 @@ def plotting_results(
                 row=2,
                 col=1,
             )
+    fig7_title = (
+        "Fee & Controller Signal (fee aligned to prior step's signal)"
+        if fee_mode == "lvr_fee_ewma"
+        else "Fee & Controller Signal (applied at block open)"
+    )
     fig7.update_layout(
         template="plotly_white",
-        title="Fee & Controller Signal (fee aligned to prior step's signal)",
+        title=fig7_title,
         xaxis_title="Block",
         xaxis2_title="Fee",
         yaxis2_title="Count",
@@ -2023,6 +2087,8 @@ SUPPORTED_RECORD_KEYS: Set[str] = {
     "lp_pnl_total",
     "noise_trader_pnl_cum",
     "noise_arrival_rate_series",
+    "noise_x_to_y_arrival_rate_series",
+    "noise_y_to_x_arrival_rate_series",
     "noise_trader_pnl_cum_final",
     "smart_router_cex_exec_count",
     "smart_router_dex_exec_count",
@@ -2094,7 +2160,7 @@ def simulate(
     fee_step_bps_min: float, # do not change fee unless ≥ 0.5 bps move
     fee_step_bps_max: float, # max step per update (bps)
     k_lvr: float = 0.0,     # feedback gain for "lvr_fee_ewma" (dimensionless)
-    asymmetric_fee_slope: float = 0.0,  # fee change per signed log(DEX/CEX) gap for "linear_asymmetric"
+    asymmetric_fee_slope: float = 0.0,  # deprecated legacy knob retained for signature compatibility; unused by Betancourt Thm 4.1/6.1 "linear_asymmetric"
     fee_use_ewma: Optional[bool] = None,  # smooth controller observations; None preserves legacy per-mode defaults
 
     # === Arrival-rate parameters ===
@@ -2166,10 +2232,29 @@ def simulate(
     if (type(external_impact_scale) not in (int, float)
             or not math.isfinite(external_impact_scale) or external_impact_scale < 0):
         raise ValueError('external_impact_scale must be a finite nonnegative number (not Boolean)')
+    if (type(asymmetric_fee_slope) not in (int, float)
+            or not math.isfinite(asymmetric_fee_slope) or asymmetric_fee_slope < 0):
+        raise ValueError('asymmetric_fee_slope must be a finite nonnegative number (not Boolean)')
     valid_fee_modes = {"static", "volatility_cex", "volatility_dex", "toxicity", "lvr_fee_ewma", "linear_asymmetric"}
     noise_arrival_rate(0.0, 0.0001, noise_fee_kappa)  # Validate before creating outputs or consuming RNG.
-    if noise_fee_kappa > 0 and fee_mode == "linear_asymmetric":
-        raise ValueError("Fee-sensitive noise requires a symmetric fee; directional semantics are not specified")
+    betancourt_expected_notional_y: Optional[float] = None
+    if fee_mode == "linear_asymmetric":
+        if noise_fee_kappa <= 0:
+            raise ValueError(
+                "fee_mode='linear_asymmetric' (Baggiani-Herdegen-Sánchez-Betancourt Thm 4.1/6.1) "
+                "requires noise_fee_kappa > 0 so demand elasticity k = 10000 * noise_fee_kappa / E[V_Y] is finite."
+            )
+        betancourt_expected_notional_y = _expected_trade_notional_y(trader_mean, trader_sigma)
+        # Validate fee bounds up front before creating outputs or consuming RNG.
+        betancourt_stationary_optimal_fees(
+            dex_price=1.0,
+            oracle_price=1.0,
+            L_active=1.0,
+            expected_trade_notional_y=betancourt_expected_notional_y,
+            noise_fee_kappa=noise_fee_kappa,
+            f_min=f_min,
+            f_max=f_max,
+        )
     from core.randomness import IndexedRandomness, validate_rng_protocol
     validate_rng_protocol(rng_protocol, rng_trace)
     if type(accounting_trace) is not bool:
@@ -3196,8 +3281,14 @@ def simulate(
     fee_y_to_x_current = float(f0)
     fee_series: List[float] = []
     noise_arrival_rate_series: List[float] = []
+    noise_x_to_y_arrival_rate_series: List[float] = []
+    noise_y_to_x_arrival_rate_series: List[float] = []
     if requested_record_keys is not None and not _record_requested("noise_arrival_rate_series"):
         noise_arrival_rate_series = _NullList()
+    if requested_record_keys is not None and not _record_requested("noise_x_to_y_arrival_rate_series"):
+        noise_x_to_y_arrival_rate_series = _NullList()
+    if requested_record_keys is not None and not _record_requested("noise_y_to_x_arrival_rate_series"):
+        noise_y_to_x_arrival_rate_series = _NullList()
     if requested_record_keys is not None and not _record_requested("fee_series"):
         fee_series = _NullList()
 
@@ -3747,26 +3838,24 @@ def simulate(
         old_fee = pool.f
         if fee_mode == "linear_asymmetric":
             pool.f = _fee_for_swap_side("Y_to_X" if P < arb_ref_m else "X_to_Y")
-        r = pool.r
-        lo = (arb_ref_m * r) / flash_loan_mult
-        hi = (arb_ref_m * flash_loan_mult) / max(r, 1e-18)
-        if P < lo * (1 - 1e-9):
-            # up: returns (dy_in, dx_out, 0.0, direction, L_first)
-            dy_in, dx_out, Lff = swap_exact_to_target(lo, "up", fee_cb=allocate_fees)
-            _flush_pending_rebalance()  # Batch rebalance all LPs touched during arb
+        try:
+            r = pool.r
+            lo = (arb_ref_m * r) / flash_loan_mult
+            hi = (arb_ref_m * flash_loan_mult) / max(r, 1e-18)
+            if P < lo * (1 - 1e-9):
+                # up: returns (dy_in, dx_out, 0.0, direction, L_first)
+                dy_in, dx_out, Lff = swap_exact_to_target(lo, "up", fee_cb=allocate_fees)
+                _flush_pending_rebalance()  # Batch rebalance all LPs touched during arb
+                return dy_in, dx_out, 0.0, ("up" if dy_in > 0 else None), Lff
+            if P > hi * (1 + 1e-9):
+                # down: returns (dx_in, 0.0, dy_out, direction, L_first)
+                dx_in, dy_out, Lff = swap_exact_to_target(hi, "down", fee_cb=allocate_fees)
+                _flush_pending_rebalance()  # Batch rebalance all LPs touched during arb
+                return dx_in, 0.0, dy_out, ("down" if dx_in > 0 else None), Lff
+            return 0.0, 0.0, 0.0, None, 0.0
+        finally:
             if fee_mode == "linear_asymmetric":
                 pool.f = old_fee
-            return dy_in, dx_out, 0.0, ("up" if dy_in > 0 else None), Lff
-        if P > hi * (1 + 1e-9):
-            # down: returns (dx_in, 0.0, dy_out, direction, L_first)
-            dx_in, dy_out, Lff = swap_exact_to_target(hi, "down", fee_cb=allocate_fees)
-            _flush_pending_rebalance()  # Batch rebalance all LPs touched during arb
-            if fee_mode == "linear_asymmetric":
-                pool.f = old_fee
-            return dx_in, 0.0, dy_out, ("down" if dx_in > 0 else None), Lff
-        if fee_mode == "linear_asymmetric":
-            pool.f = old_fee
-        return 0.0, 0.0, 0.0, None, 0.0
 
     def _clone_pool_for_preview() -> V3Pool:
         """Shallow pool clone to dry-run arbitrage profitability without touching state."""
@@ -4019,24 +4108,28 @@ def simulate(
             fee_x_to_y_current = pool.f
             fee_y_to_x_current = pool.f
         elif fee_mode == "linear_asymmetric":
-            _, _, raw_signal = _linear_asymmetric_fee_targets(
-                base_fee=float(f0),
-                slope=float(asymmetric_fee_slope),
-                dex_price=float(pool.price),
-                oracle_price=float(ref.m),
-                f_min=float(f_min),
-                f_max=float(f_max),
-            )
+            raw_signal = math.log(max(float(pool.price), 1e-18)) - math.log(max(float(ref.m), 1e-18))
             ctrl_sig = ewma_asym_fee.update(raw_signal) if fee_use_ewma else float(raw_signal)
             if not fee_use_ewma:
                 ewma_asym_fee.v = ctrl_sig
-            target_x_to_y = clamp(float(f0) + float(asymmetric_fee_slope) * ctrl_sig, f_min, f_max)
-            target_y_to_x = clamp(float(f0) - float(asymmetric_fee_slope) * ctrl_sig, f_min, f_max)
-            fee_x_to_y_current = _bounded_fee_step(fee_x_to_y_current, target_x_to_y)
-            fee_y_to_x_current = _bounded_fee_step(fee_y_to_x_current, target_y_to_x)
-            # Keep legacy single-fee diagnostics and actors that only understand
-            # pool.f on the neutral midpoint of the directional quote pair.
-            pool.f = clamp(0.5 * (fee_x_to_y_current + fee_y_to_x_current), f_min, f_max)
+            if pool.L_active > EPS_LIQ and betancourt_expected_notional_y is not None:
+                effective_dex_price = (
+                    float(ref.m) * math.exp(ctrl_sig) if fee_use_ewma else float(pool.price)
+                )
+                target_x_to_y, target_y_to_x, _ = _linear_asymmetric_fee_targets(
+                    dex_price=effective_dex_price,
+                    oracle_price=float(ref.m),
+                    L_active=float(pool.L_active),
+                    expected_trade_notional_y=float(betancourt_expected_notional_y),
+                    noise_fee_kappa=float(noise_fee_kappa),
+                    f_min=float(f_min),
+                    f_max=float(f_max),
+                )
+                fee_x_to_y_current = _bounded_fee_step(fee_x_to_y_current, target_x_to_y)
+                fee_y_to_x_current = _bounded_fee_step(fee_y_to_x_current, target_y_to_x)
+                # Keep legacy single-fee diagnostics and actors that only understand
+                # pool.f on the neutral midpoint of the directional quote pair.
+                pool.f = clamp(0.5 * (fee_x_to_y_current + fee_y_to_x_current), f_min, f_max)
         else:
             ctrl_sig = 0.0
             fee_x_to_y_current = pool.f
@@ -4143,11 +4236,30 @@ def simulate(
                 fee_next = None
         else:
             _update_preblock_dynamic_fee()
-        r = pool.r
+        r_lo = 1.0 - _fee_for_swap_side("Y_to_X")
+        r_hi = 1.0 - _fee_for_swap_side("X_to_Y")
         # The committed fee is known before intake. The reference rate is not
         # renormalized when demand changes; no additional random draw is added.
-        noise_lambda_micro_step = noise_arrival_rate(noise_lambda_micro, pool.f, noise_fee_kappa)
+        if fee_mode == "linear_asymmetric":
+            (
+                noise_rate_x_to_y_step,
+                noise_rate_y_to_x_step,
+                noise_lambda_micro_step,
+                noise_p_x_to_y_step,
+            ) = directional_noise_arrival_rates(
+                noise_lambda_micro,
+                fee_x_to_y_current,
+                fee_y_to_x_current,
+                noise_fee_kappa,
+            )
+        else:
+            noise_lambda_micro_step = noise_arrival_rate(noise_lambda_micro, pool.f, noise_fee_kappa)
+            noise_rate_x_to_y_step = 0.5 * float(noise_lambda_micro_step)
+            noise_rate_y_to_x_step = 0.5 * float(noise_lambda_micro_step)
+            noise_p_x_to_y_step = 0.5
         noise_arrival_rate_series.append(noise_lambda_micro_step)
+        noise_x_to_y_arrival_rate_series.append(noise_rate_x_to_y_step)
+        noise_y_to_x_arrival_rate_series.append(noise_rate_y_to_x_step)
 
         # --- Update Heston theta if schedule is provided ---
         if cex_heston_theta_schedule and heston_mode:
@@ -4358,8 +4470,16 @@ def simulate(
 
         def maybe_enqueue_noise_trader_intent(m_now: float, event_key=()):
             """Enqueue a noise swap intent (no best-ex check)."""
-            side = (random.choice(["X_to_Y", "Y_to_X"]) if indexed is None else
-                    ['X_to_Y', 'Y_to_X'][int(indexed.draw('noise_side', event_key[1:], 'integers', 0, 2))])
+            if fee_mode == "linear_asymmetric":
+                u_side = (
+                    random.random()
+                    if indexed is None
+                    else float(indexed.draw('noise_side', event_key[1:], 'random'))
+                )
+                side = "X_to_Y" if u_side < noise_p_x_to_y_step else "Y_to_X"
+            else:
+                side = (random.choice(["X_to_Y", "Y_to_X"]) if indexed is None else
+                        ['X_to_Y', 'Y_to_X'][int(indexed.draw('noise_side', event_key[1:], 'integers', 0, 2))])
             if side == "X_to_Y":
                 notional_y = _draw_trader_notional(event_key)
                 if notional_y > 0.0:
@@ -5072,8 +5192,8 @@ def simulate(
         # --- Arbitrage intent (executes first in mempool) ---
         arb_ref_m = cex_ref_for_agents  # snapshot from end of previous block
         target_band_m = cex_ref_for_agents
-        band_lo_target.append(target_band_m * r / flash_loan_mult)
-        band_hi_target.append(target_band_m * flash_loan_mult / max(r, 1e-18))
+        band_lo_target.append(target_band_m * r_lo / flash_loan_mult)
+        band_hi_target.append(target_band_m * flash_loan_mult / max(r_hi, 1e-18))
         mempool_orders.append({'type': 'arb', 'arb_ref_m': arb_ref_m})
 
         # --- Include LP intents in the mempool (shuffled with traders) ---
@@ -5647,7 +5767,12 @@ def simulate(
                               market_draw_order='variance_then_independent_price_normal')
         if noise_fee_kappa > 0:
             exogenous_spec['noise_demand'] = dict(
-                model='exponential_committed_fee_1bps_v1', kappa=noise_fee_kappa,
+                model=(
+                    'exponential_committed_directional_fee_1bps_v1'
+                    if fee_mode == "linear_asymmetric"
+                    else 'exponential_committed_fee_1bps_v1'
+                ),
+                kappa=noise_fee_kappa,
                 reference_fee_bps=1.0, reference_rate_per_second=noise_lambda_micro,
                 rate_is_endogenous=True)
         shared_domains = ['market', 'smart_arrivals', 'noise_arrivals', 'smart_side', 'noise_side',
@@ -5691,6 +5816,8 @@ def simulate(
             "lp_unhedged_passive": list(lp_unhedged_passive_series),
             "fee_series": list(fee_series),
             "noise_arrival_rate_series": list(noise_arrival_rate_series),
+            "noise_x_to_y_arrival_rate_series": list(noise_x_to_y_arrival_rate_series),
+            "noise_y_to_x_arrival_rate_series": list(noise_y_to_x_arrival_rate_series),
             "fee_x_to_y_series": list(fee_x_to_y_series),
             "fee_y_to_x_series": list(fee_y_to_x_series),
             "fee_use_ewma": bool(fee_use_ewma),
@@ -5800,6 +5927,10 @@ def simulate(
             selective_results["fee_series"] = list(fee_series)
         if "noise_arrival_rate_series" in requested_record_keys:
             selective_results["noise_arrival_rate_series"] = list(noise_arrival_rate_series)
+        if "noise_x_to_y_arrival_rate_series" in requested_record_keys:
+            selective_results["noise_x_to_y_arrival_rate_series"] = list(noise_x_to_y_arrival_rate_series)
+        if "noise_y_to_x_arrival_rate_series" in requested_record_keys:
+            selective_results["noise_y_to_x_arrival_rate_series"] = list(noise_y_to_x_arrival_rate_series)
         if "fee_x_to_y_series" in requested_record_keys:
             selective_results["fee_x_to_y_series"] = list(fee_x_to_y_series)
         if "fee_y_to_x_series" in requested_record_keys:
@@ -5975,6 +6106,8 @@ def simulate(
             lp_lvr_total_series=lp_lvr_total_series,
             dex_notional_y_series=dex_notional_y_series,
             fee_series=fee_series,
+            fee_x_to_y_series=fee_x_to_y_series,
+            fee_y_to_x_series=fee_y_to_x_series,
             fee_sigma_series=fee_sigma_series,
             fee_basis_ticks_series=fee_basis_ticks_series,
             fee_signal_series=fee_signal_series,
@@ -6092,6 +6225,8 @@ def simulate(
         "trader_exec_count": trader_exec_count,
         "fee_series": fee_series,
         "noise_arrival_rate_series": noise_arrival_rate_series,
+        "noise_x_to_y_arrival_rate_series": noise_x_to_y_arrival_rate_series,
+        "noise_y_to_x_arrival_rate_series": noise_y_to_x_arrival_rate_series,
         "fee_x_to_y_series": fee_x_to_y_series,
         "fee_y_to_x_series": fee_y_to_x_series,
         "fee_mode": fee_mode,

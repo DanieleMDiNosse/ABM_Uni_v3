@@ -142,34 +142,58 @@ When `fee_use_ewma: false`, the target uses the raw valid $\Delta \mathrm{gap}_t
 
 ### 6. `linear_asymmetric`
 
-This mode implements the linear asymmetric dynamic-fee approximation motivated by Baggiani, Herdegen, and Sánchez-Betancourt (arXiv:2506.02869v1). The pool keeps separate input fees for the two swap directions:
+This mode implements the **exact stationary unbounded limit** ($\tau \to \infty$, $N \to \infty$, $\phi = 0$, symmetric baseline arrivals $\lambda^+ = \lambda^-$) of Theorems 4.1 and 6.1 from Baggiani, Herdegen, and Sánchez-Betancourt (*Optimal Dynamic Fees in Automated Market Makers*, arXiv:2506.02869v3), implemented in `core/betancourt_fees.py`.
 
-- `fee_x_to_y`: fee charged when a trader sells token0 (`X`) into the pool and receives token1 (`Y`), pushing the token1-per-token0 DEX price downward.
-- `fee_y_to_x`: fee charged when a trader sells token1 (`Y`) into the pool and receives token0 (`X`), pushing the DEX price upward.
+The pool keeps separate input fees for the two swap directions:
 
-The signed block-open signal is the log DEX/oracle price gap:
+- `fee_x_to_y`: fee charged when a trader sells token0 (`X`, risky asset) into the pool and receives token1 (`Y`, numéraire), pushing the token1-per-token0 DEX price downward (corresponds to $\mathfrak{p}$ in the paper).
+- `fee_y_to_x`: fee charged when a trader sells token1 (`Y`) into the pool and buys token0 (`X`), pushing the DEX price upward (corresponds to $\mathfrak{m}$ in the paper).
+
+#### Exact parameter mapping (zero free controller gains)
+
+All inputs are taken directly from the simulation state and existing ABM primitives:
+
+- Current DEX marginal price $P_t = S_{\text{pool}}^2$ (`pool.price`), external CEX/oracle midprice $m_t$ (`ref.m`), and active Uniswap v3 liquidity $L_t$ (`pool.L_active`, local virtual CPMM depth $p_t = L_t$ with level function $\varphi(y) = L_t^2 / y$).
+- Virtual risky reserve $y_t = L_t / \sqrt{P_t}$ (units: token0).
+- Expected trade notional $\bar{V}_Y = \exp(\mu_T + \tfrac{1}{2}\sigma_T^2)$ (units: token1) from `trader_mean` and `trader_sigma`, giving expected risky trade size $\bar{\delta}_t = \bar{V}_Y / m_t$ (units: token0) and dimensionless local CPMM finite-trade impact $\epsilon_t = \bar{\delta}_t / y_t = \bar{V}_Y \sqrt{P_t} / (m_t L_t)$.
+- Demand semi-elasticity from `core/noise_demand.py`: $\alpha = 10000\,\kappa_{\text{bps}}$ (dimensionless) and $k = \alpha / \bar{V}_Y$ (units: $\text{token1}^{-1}$), matching Section 2 of arXiv:2506.02869v3 ($c^a = 0$). **Requirement:** `noise_fee_kappa > 0` is mandatory because optimal fees diverge as $1/k$ when demand is inelastic (Corollary 4.2). The legacy `asymmetric_fee_slope` keyword is retained in `simulate(...)` only for signature/provenance stability and is unused by this controller.
+
+#### Optimal directional targets and Uniswap v3 input-fee conversion
+
+With discrete-trade CPMM rates $Z_+(y_t) = P_t / (1 + \epsilon_t)$ and $Z_-(y_t) = P_t / (1 - \epsilon_t)$, the exact stationary unbounded Theorem 4.1 / 6.1 solution is:
 
 $$
-z_t = \log P_t^{\text{dex}} - \log m_t .
+\mathfrak{p}^*_t = \frac{1}{k\,Z_+(y_t)\,\bar{\delta}_t} + \left(1 - \frac{m_t}{Z_+(y_t)}\right)
+= 1 + \frac{m_t}{P_t}(1 + \epsilon_t)\left(\frac{1}{\alpha} - 1\right),
 $$
 
-The raw linear targets are:
+$$
+\mathfrak{m}^*_t = \frac{1}{k\,Z_-(y_t)\,\bar{\delta}_t} + \left(\frac{m_t}{Z_-(y_t)} - 1\right)
+= \frac{m_t}{P_t}(1 - \epsilon_t)\left(1 + \frac{1}{\alpha}\right) - 1 \quad (\epsilon_t < 1;\; \text{continuous limit } -1 \text{ for } \epsilon_t \ge 1).
+$$
+
+Converting from the paper's external-markup convention ($(1-\mathfrak{p}) Z_+$, $(1+\mathfrak{m}) Z_-$) to non-negative Uniswap v3 input-deducted fees ($(1 - f_{X\to Y}) Z_+$, $Z_- / (1 - f_{Y\to X})$) with rebates disabled ($\mathfrak{m}^* \le 0$ floored at $0$):
 
 $$
-f^{x\to y,\text{raw}}_t = f_0 + k_{\text{asym}} z_t,
+f^{x\to y,\text{raw}}_t = \mathrm{clip}\!\left(\mathfrak{p}^*_t,\; f_{\min},\; f_{\max}\right),
 \qquad
-f^{y\to x,\text{raw}}_t = f_0 - k_{\text{asym}} z_t,
+f^{y\to x,\text{raw}}_t = \mathrm{clip}\!\left(\frac{\max(0, \mathfrak{m}^*_t)}{1 + \max(0, \mathfrak{m}^*_t)},\; f_{\min},\; f_{\max}\right).
 $$
 
-where `asymmetric_fee_slope` is $k_{\text{asym}}$.
+Sign convention and spread identity:
 
-Sign convention:
+- When unclamped, the effective fee-adjusted bid/ask quotes sit at $m_t(1 - 1/\alpha)$ and $m_t(1 + 1/\alpha)$, centered symmetrically around the external price $m_t$.
+- If $P_t > m_t$, token0 is expensive on the DEX: `X_to_Y` is the adverse-selection direction, so `fee_x_to_y` rises and `fee_y_to_x` falls.
+- If $P_t < m_t$, token0 is cheap on the DEX: `Y_to_X` is the adverse-selection direction, so `fee_y_to_x` rises and `fee_x_to_y` falls.
+- If `pool.L_active <= EPS_LIQ` (liquidity desert), the local virtual CPMM depth is degenerate and both committed directional fees are held unchanged for that block.
 
-- If $P_t^{\text{dex}} > m_t$, token0 is expensive on the DEX. The adverse-selection direction is `X_to_Y`, so `fee_x_to_y` rises and `fee_y_to_x` falls.
-- If $P_t^{\text{dex}} < m_t$, token0 is cheap on the DEX. The adverse-selection direction is `Y_to_X`, so `fee_y_to_x` rises and `fee_x_to_y` falls.
-- If $P_t^{\text{dex}} = m_t$, both directional targets equal `f0`.
+#### Optional EWMA, bounded steps, and directional elastic noise demand
 
-When `fee_use_ewma: true`, the signed gap $z_t$ is replaced by its EWMA-smoothed value before the two directional targets are computed. When `fee_use_ewma: false`, the raw block-open $z_t$ is used directly. Both directional targets are clipped to `[f_min, f_max]` and moved with the same bounded step rule used by the other causal block-open controllers. The legacy `fee_series` output records the midpoint of the two directional fees for backward-compatible aggregations. The actual applied directional fee paths are returned as `fee_x_to_y_series` and `fee_y_to_x_series`, and `fee_signal_series` records the controller signal after the optional smoothing switch.
+- The controller diagnostic signal is the signed log gap $z_t = \log P_t - \log m_t$. When `fee_use_ewma: false` (default for `linear_asymmetric`), the raw block-open $P_t$ is used directly; when `fee_use_ewma: true`, $z_t$ is smoothed via EWMA and evaluated at $P_{\text{eff}} = m_t \exp(\hat{z}_t)$.
+- Both directional targets pass independently through the shared bounded step rule (`fee_step_bps_min`, `fee_step_bps_max`, `[f_min, f_max]`). Set `fee_step_bps_min: 0.0` and `fee_step_bps_max` $\ge 10^4 f_{\max}$ to apply the unconstrained single-block target.
+- Noise-trader arrivals respond directionally to the two committed block-open fees via `core.noise_demand.directional_noise_arrival_rates`:
+  $$\lambda_{X\to Y,t} = \tfrac{1}{2}\,\text{noise\_arrival\_rate}(\lambda_{\text{ref}}, f_{X\to Y,t}, \kappa_{\text{bps}}), \qquad \lambda_{Y\to X,t} = \tfrac{1}{2}\,\text{noise\_arrival\_rate}(\lambda_{\text{ref}}, f_{Y\to X,t}, \kappa_{\text{bps}}).$$
+- The legacy `fee_series` output records the midpoint of the two directional fees for backward-compatible summaries; actual applied directional fees are returned in `fee_x_to_y_series` and `fee_y_to_x_series`, and directional noise rates in `noise_x_to_y_arrival_rate_series` and `noise_y_to_x_arrival_rate_series`.
 
 ## Shared Update Mechanism
 
@@ -213,6 +237,8 @@ For volatility/toxicity schedules, the clipped and clamped value is applied imme
 - `fee_series`: the currently applied fee path (`pool.f`) before the newly staged value is committed next block. In `linear_asymmetric`, this is the midpoint of the two directional fees for backward-compatible summaries.
 - `fee_x_to_y_series`: directional input fee applied to `X_to_Y` swaps; equals `fee_series` for symmetric modes.
 - `fee_y_to_x_series`: directional input fee applied to `Y_to_X` swaps; equals `fee_series` for symmetric modes.
+- `noise_arrival_rate_series`: total per-second expected noise arrival intensity committed for each block (equals `noise_x_to_y_arrival_rate_series + noise_y_to_x_arrival_rate_series`).
+- `noise_x_to_y_arrival_rate_series` / `noise_y_to_x_arrival_rate_series`: directional per-second expected noise arrival intensities for `X_to_Y` and `Y_to_X` swaps.
 - `fee_use_ewma`: boolean resolved smoothing choice after applying legacy per-mode defaults.
 - `fee_sigma_series`: volatility-controller signal after the optional smoothing switch.
 - `fee_basis_ticks_series`: fee-adjusted basis signal in tick units after the optional smoothing switch.

@@ -373,7 +373,7 @@ simulate:
   f_min: 0.0001
   f_max: 0.01
   fee_use_ewma: true
-  asymmetric_fee_slope: 0.5
+  noise_fee_kappa: 0.077
 """
         result, err = validate_scenario(yaml_text)
 
@@ -381,7 +381,27 @@ simulate:
         assert result is not None
         assert result["simulate"]["fee_mode"] == "linear_asymmetric"
         assert result["simulate"]["fee_use_ewma"] is True
-        assert result["simulate"]["asymmetric_fee_slope"] == 0.5
+        assert result["simulate"]["noise_fee_kappa"] == 0.077
+
+    def test_linear_asymmetric_fee_config_without_positive_kappa_rejected(self) -> None:
+        from abm_webapp.config import validate_scenario
+
+        yaml_text = """
+fee_mode: linear_asymmetric
+simulate:
+  fee_mode: linear_asymmetric
+  T: 100
+  seed: 1
+  block_time: 5
+  cex_mu: 0.0
+  cex_sigma: 0.0001
+  f0: 0.003
+  f_min: 0.0001
+  f_max: 0.01
+"""
+        result, err = validate_scenario(yaml_text)
+        assert result is None
+        assert "noise_fee_kappa" in err
 
     def test_oversized_yaml_rejected(self) -> None:
         from abm_webapp.config import safe_load_yaml
@@ -614,7 +634,7 @@ class TestStatusTransitions:
         assert data["fee_mode"] == "toxicity"
         assert data["simulate"]["fee_mode"] == "toxicity"
 
-    def test_apply_linear_asymmetric_preset_adds_default_slope(self) -> None:
+    def test_apply_linear_asymmetric_preset_adds_default_kappa(self) -> None:
         from abm_webapp.app import _apply_fee_schedule_preset
 
         updated, err = _apply_fee_schedule_preset(_MINIMAL_YAML, "linear_asymmetric")
@@ -623,7 +643,7 @@ class TestStatusTransitions:
         data = yaml.safe_load(updated)
         assert data["fee_mode"] == "linear_asymmetric"
         assert data["simulate"]["fee_mode"] == "linear_asymmetric"
-        assert data["simulate"]["asymmetric_fee_slope"] > 0.0
+        assert data["simulate"]["noise_fee_kappa"] > 0.0
 
     def test_apply_fee_schedule_preset_rejects_unknown_schedule(self) -> None:
         from abm_webapp.app import _apply_fee_schedule_preset

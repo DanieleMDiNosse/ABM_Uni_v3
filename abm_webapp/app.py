@@ -45,9 +45,10 @@ FEE_SCHEDULE_PRESETS = {
     "volatility_dex": "DEX volatility fee",
     "toxicity": "Toxicity / basis fee",
     "lvr_fee_ewma": "LVR EWMA fee",
-    "linear_asymmetric": "Linear asymmetric fee",
+    "linear_asymmetric": "Betancourt asymmetric fee",
 }
-LINEAR_ASYMMETRIC_DEFAULT_SLOPE = 0.5
+# Matches the A06b half_at_10bps elastic-demand benchmark (ln(2) / 9 bps^-1).
+LINEAR_ASYMMETRIC_DEFAULT_KAPPA = math.log(2.0) / 9.0
 
 
 def _env_optional_positive_int(name: str, default: Optional[int]) -> Optional[int]:
@@ -490,8 +491,14 @@ def _apply_fee_schedule_preset(config_yaml: str, fee_mode: str) -> Tuple[str, st
     updated_simulate = dict(simulate_block)
     updated["fee_mode"] = fee_mode_s
     updated_simulate["fee_mode"] = fee_mode_s
-    if fee_mode_s == "linear_asymmetric" and "asymmetric_fee_slope" not in updated_simulate:
-        updated_simulate["asymmetric_fee_slope"] = LINEAR_ASYMMETRIC_DEFAULT_SLOPE
+    if fee_mode_s == "linear_asymmetric":
+        raw_kappa = updated_simulate.get("noise_fee_kappa")
+        try:
+            kappa_val = float(raw_kappa) if raw_kappa is not None and not isinstance(raw_kappa, bool) else 0.0
+        except (TypeError, ValueError):
+            kappa_val = 0.0
+        if not math.isfinite(kappa_val) or kappa_val <= 0.0:
+            updated_simulate["noise_fee_kappa"] = LINEAR_ASYMMETRIC_DEFAULT_KAPPA
     updated["simulate"] = updated_simulate
     return yaml.safe_dump(updated, sort_keys=False), ""
 

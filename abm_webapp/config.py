@@ -49,6 +49,7 @@ _SIMULATE_BOUNDS: Dict[str, Tuple[type, Optional[float], Optional[float], bool]]
     "f_max": (float, 0.0, 1.0, False),
     "fee_use_ewma": (bool, None, None, False),
     "asymmetric_fee_slope": (float, 0.0, None, False),
+    "noise_fee_kappa": (float, 0.0, None, False),
     "smart_trades_per_second": (float, 0.0, None, False),
     "noise_trades_per_second": (float, 0.0, None, False),
     "narrow_mints_per_second": (float, 0.0, None, False),
@@ -207,6 +208,18 @@ def validate_scenario(text: str) -> Tuple[Optional[Dict[str, Any]], str]:
         errors.append(
             f"simulate.f0={f0_f} must lie within [simulate.f_min={f_min_f}, simulate.f_max={f_max_f}]."
         )
+
+    if str(simulate_block.get("fee_mode", "")).strip() == "linear_asymmetric":
+        raw_kappa = simulate_block.get("noise_fee_kappa")
+        try:
+            kappa_f = float(raw_kappa) if raw_kappa is not None and not isinstance(raw_kappa, bool) else None
+        except (TypeError, ValueError):
+            kappa_f = None
+        if kappa_f is None or kappa_f <= 0.0:
+            errors.append(
+                "simulate.fee_mode='linear_asymmetric' (Betancourt Thm 4.1/6.1) requires "
+                "simulate.noise_fee_kappa > 0."
+            )
 
     if str(simulate_block.get("cex_sigma_mode", "static")).lower() == "heston":
         required_heston = [

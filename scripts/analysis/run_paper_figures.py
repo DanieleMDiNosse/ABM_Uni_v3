@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -63,7 +64,8 @@ MODELS: Dict[str, Dict[str, Any]] = {
 }
 
 FEE_MODES = ("static", "toxicity", "volatility_dex", "volatility_cex", "linear_asymmetric")
-LINEAR_ASYMMETRIC_DEFAULT_SLOPE = 0.5
+# Matches the A06b half_at_10bps elastic-demand benchmark (ln(2) / 9 bps^-1).
+LINEAR_ASYMMETRIC_DEFAULT_KAPPA = math.log(2.0) / 9.0
 
 BLOCKSIZE_CONFIG_NAMES = {
     "static": "model2_static",
@@ -82,16 +84,20 @@ def _label(model: str, fee_mode: str) -> str:
     return f"{model} — {fee_mode}"
 
 
-def _apply_linear_asymmetric_defaults(params: Dict[str, Any], fee_mode: str, slope: float | None) -> None:
-    """Ensure paper linear-asymmetric runs are not silently equivalent to static fees."""
+def _apply_linear_asymmetric_defaults(
+    params: Dict[str, Any],
+    fee_mode: str,
+    kappa: float | None,
+) -> None:
+    """Ensure Betancourt linear_asymmetric paper runs have strictly positive demand elasticity."""
     if fee_mode != "linear_asymmetric":
         return
-    if slope is not None:
-        params["asymmetric_fee_slope"] = float(slope)
+    if kappa is not None:
+        params["noise_fee_kappa"] = float(kappa)
         return
-    current_slope = params.get("asymmetric_fee_slope")
-    if current_slope is None or float(current_slope) <= 0.0:
-        params["asymmetric_fee_slope"] = LINEAR_ASYMMETRIC_DEFAULT_SLOPE
+    current_kappa = params.get("noise_fee_kappa")
+    if current_kappa is None or float(current_kappa) <= 0.0:
+        params["noise_fee_kappa"] = LINEAR_ASYMMETRIC_DEFAULT_KAPPA
 
 
 def _scenario_params(
@@ -100,14 +106,14 @@ def _scenario_params(
     fee_mode: str,
     *,
     fee_use_ewma: bool | None = None,
-    linear_asymmetric_slope: float | None = None,
+    linear_asymmetric_kappa: float | None = None,
 ) -> Dict[str, Any]:
     """Build the simulation parameter dict for one (model, fee_mode) scenario."""
     params = dict(base_params)
     model_overrides = MODELS[model_name]
     params.update(model_overrides)
     params["fee_mode"] = fee_mode
-    _apply_linear_asymmetric_defaults(params, fee_mode, linear_asymmetric_slope)
+    _apply_linear_asymmetric_defaults(params, fee_mode, linear_asymmetric_kappa)
     if fee_use_ewma is not None:
         params["fee_use_ewma"] = bool(fee_use_ewma)
     return params
@@ -141,7 +147,7 @@ def _write_model2_blocksize_config(
     output_dir: Path,
     *,
     fee_use_ewma: bool | None = None,
-    linear_asymmetric_slope: float | None = None,
+    linear_asymmetric_kappa: float | None = None,
 ) -> Path:
     """Write a generated Model 2 scenario YAML for one block-size sweep."""
     data = yaml.safe_load(base_config_path.read_text(encoding="utf-8"))
@@ -159,7 +165,7 @@ def _write_model2_blocksize_config(
             "p_jit": 1,
         }
     )
-    _apply_linear_asymmetric_defaults(simulate_block, fee_mode, linear_asymmetric_slope)
+    _apply_linear_asymmetric_defaults(simulate_block, fee_mode, linear_asymmetric_kappa)
     if fee_use_ewma is not None:
         simulate_block["fee_use_ewma"] = bool(fee_use_ewma)
     data["fee_mode"] = fee_mode
@@ -247,13 +253,13 @@ def main() -> None:
         help="Disable EWMA smoothing for all generated fee-schedule simulations and configs.",
     )
     p.add_argument(
-        "--linear-asymmetric-slope",
+        "--linear-asymmetric-kappa",
         type=float,
         default=None,
         help=(
-            "Slope used when generating linear_asymmetric paper scenarios. If omitted, "
-            f"uses an explicit nonzero default ({LINEAR_ASYMMETRIC_DEFAULT_SLOPE}) "
-            "when the base config does not already define asymmetric_fee_slope."
+            "Noise demand semi-elasticity (bps^-1) used when generating linear_asymmetric "
+            "Betancourt paper scenarios. If omitted, uses the A06b half_at_10bps benchmark "
+            f"(ln(2)/9 ≈ {LINEAR_ASYMMETRIC_DEFAULT_KAPPA:.6f}) when base config has no positive noise_fee_kappa."
         ),
     )
     p.add_argument("--blocksize-runs", type=int, default=50)
@@ -350,7 +356,7 @@ def main() -> None:
                     model,
                     fee_mode,
                     fee_use_ewma=fee_use_ewma_override,
-                    linear_asymmetric_slope=args.linear_asymmetric_slope,
+                    linear_asymmetric_kappa=args.linear_asymmetric_kappa,
                 )
                 print(f"  [{model}, {fee_mode}] running {args.runs} seeds ...")
                 indexed_inputs = params.get('rng_protocol', 'legacy') == 'indexed_v1'
@@ -460,7 +466,7 @@ def main() -> None:
                 fee_mode,
                 generated_config_dir,
                 fee_use_ewma=fee_use_ewma_override,
-                linear_asymmetric_slope=args.linear_asymmetric_slope,
+                linear_asymmetric_kappa=args.linear_asymmetric_kappa,
             )
             _run_command(
                 [

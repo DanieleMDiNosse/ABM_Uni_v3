@@ -1,0 +1,83 @@
+# Betancourt-HJB directional asymmetric dynamic fees (Model 1, full horizon).
+# Implements the stationary unbounded limit (tau -> inf, N -> inf, phi = 0) of
+# Theorems 4.1 and 6.1 from Baggiani, Herdegen, and Sánchez-Betancourt
+# (arXiv:2506.02869v3) with directional exponential noise demand.
+#
+# Key parameters:
+# - noise_fee_kappa = ln(2) / 9 ≈ 0.07701635339554948 bps^-1 (matches A06b
+#   half_at_10bps benchmark: expected noise rate drops by 50% at 10 bps vs 1 bps,
+#   and implies baseline markup 1 / (10000 * kappa) ≈ 12.98 bps).
+# - Non-negative fee clamping: f_min = 0.1 bps, f_max = 500 bps.
+# - Shared bounded step controller: fee_step_bps_min = 0.0005, fee_step_bps_max = 100.0
+#   (raise fee_step_bps_max to 500.0 to apply the exact target in a single block).
+fee_mode: linear_asymmetric
+simulate:
+  config_name: betancourt_asymmetric_model1
+  fee_mode: linear_asymmetric
+  liquidity_for_gif: false
+  verbose: false
+  light_mode: false
+  block_time: 5
+  T: 13000
+  skip_step: 3000
+  n_block_SR_ratio: 100
+  seed: 31001
+  cex_mu: 0.0
+  cex_sigma_mode: heston
+  cex_sigma: 7.572849146790522e-05
+  cex_heston_kappa: 0.0008859975461080647
+  cex_heston_theta: 5.734804420004595e-09
+  cex_heston_sigma_v: 3.0394445196850018e-06
+  cex_heston_rho: 0.0
+  cex_heston_v0: 5.734804420004595e-09
+  cex_heston_scheme: qe_m
+  cex_heston_substeps: 128
+  cex_heston_theta_schedule: null
+  smart_trades_per_second: 0.16
+  noise_trades_per_second: 0.16
+  noise_fee_kappa: 0.07701635339554948
+  trader_mean: 2.5
+  trader_sigma: 1.5
+  theta_T: 1.0
+  slippage_tolerance: 0.01
+  flash_loan_fee: 0.0001
+  N_LP: 100
+  passive_lp_share: 0.5
+  narrow_mints_per_second: 0.1
+  passive_mints_per_second: 0.1
+  passive_burns_per_second: 0.1
+  passive_width_pct: 5.0
+  passive_width_ticks: null
+  tau_seconds: 25.0
+  w_min_ticks: 10
+  w_max_ticks: 1774540
+  basis_half_life: 1
+  slope_s: 1.0
+  binom_n: 70
+  binom_p: 0.5
+  k_out_min: 10
+  k_out_max: 20
+  mint_mu: -1.0
+  mint_sigma: 1.5
+  theta_TP: 0.1
+  theta_SL: 0.2
+  p_jit: 0.0
+  N_jit: 0
+  liquidity_perc_jit: 0.9
+  jit_flash_loan_fee: 0.0001
+  initial_binom_N: 450
+  initial_total_L: 500000.0
+  visualize: false
+  f0: 0.0013
+  f_min: 1.0e-05
+  f_max: 0.05
+  fee_half_life: 2
+  fee_use_ewma: false
+  k_sigma: 1.0
+  k_basis: 0.0005
+  k_lvr: 0.1
+  fee_step_bps_min: 0.0005
+  fee_step_bps_max: 100.0
+  rng_protocol: indexed_v1
+  rng_trace: false
+  accounting_trace: true

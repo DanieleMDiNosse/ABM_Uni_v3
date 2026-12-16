@@ -5,9 +5,9 @@ nav_order: 7
 
 # Asymmetric Dynamic Fees Paper Summary
 
-Source: Baggiani, Herdegen, and Sánchez-Betancourt, “Optimal Dynamic Fees in Automated Market Makers,” arXiv:2506.02869v1.
+Source: Baggiani, Herdegen, and Sánchez-Betancourt, “Optimal Dynamic Fees in Automated Market Makers,” arXiv:2506.02869v3 (2026; supersedes v1 reading note).
 
-This note summarizes the paper’s model and the asymmetric fee schedules it proposes. It is a reading note for future implementation in this repository, not evidence that the schedules are already implemented.
+This note summarizes the paper’s model, its dynamic-liquidity extension (v3 Section 6), and the exact stationary unbounded limit of Theorems 4.1 and 6.1 implemented in `core/betancourt_fees.py` (wired into `fee_mode: linear_asymmetric` in `scripts/run.py`).
 
 ## Scientific claim
 
@@ -151,65 +151,36 @@ The paper emphasizes that these fees:
 - do not depend directly on `σ` in the final fee formula, although `σ` enters the value-function approximation problem;
 - preserve the same two-regime economic intuition: penalize the arbitrage direction and subsidize or cheapen the opposite direction.
 
-## Practical schedule suggested by the paper
+## Implementation in ABM_Uni_v3 (`core/betancourt_fees.py`, `fee_mode: linear_asymmetric`)
 
-For implementation in this repository, the paper’s most relevant proposal is not necessarily the full HJB solver. The implementable takeaway is a bounded asymmetric linear fee rule driven by current pool/oracle mispricing and inventory state.
+`arXiv:2506.02869v3` extends Theorem 4.1 to stochastic/dynamic pool depth $p_t^2$ (Section 6, Theorem 6.1), showing that under locally non-reactive depth updates the tridiagonal HJB generator $\mathbf{A}(p_t, s_t)$ retains the exact same matrix-exponential structure evaluated at current pool depth $p_t$.
 
-A minimal ABM-compatible schedule should expose two applied fees per block/step:
+In `ABM_Uni_v3`, a Uniswap v3 pool is locally a constant-product curve with virtual depth $p_t = L_t$ (`pool.L_active`), virtual risky reserve $y_t = L_t / \sqrt{P_t}$ (`token0`), and expected risky trade size $\bar{\delta}_t = \bar{V}_Y / m_t$ where $\bar{V}_Y = \exp(\mu_T + \tfrac{1}{2}\sigma_T^2)$.
 
-```text
-fee_sell_t = fee charged when trader sells token into the pool
-fee_buy_t  = fee charged when trader buys token from the pool
-```
+By exact diagonal symmetrization $\mathbf{A} = D S D^{-1}$ of the Theorem 4.1 / 6.1 tridiagonal generator, taking the stationary unbounded limit ($\tau \to \infty$, $N \to \infty$, $\phi = 0$, $\lambda^+ = \lambda^-$ — eliminating artificial reserve walls and finite shutdown horizons that do not exist in Uniswap v3) gives the closed-form solution with zero arbitrary controller gains:
 
-A simple linearized version consistent with the paper’s figures is:
+$$
+\mathfrak{p}^*_t = \frac{1}{k\,Z_+(y_t)\,\bar{\delta}_t} + \left(1 - \frac{m_t}{Z_+(y_t)}\right)
+= 1 + \frac{m_t}{P_t}(1 + \epsilon_t)\left(\frac{1}{\alpha} - 1\right),
+$$
 
-```text
-mispricing_t = log(P_dex_t) - log(P_oracle_t)
+$$
+\mathfrak{m}^*_t = \frac{1}{k\,Z_-(y_t)\,\bar{\delta}_t} + \left(\frac{m_t}{Z_-(y_t)} - 1\right)
+= \frac{m_t}{P_t}(1 - \epsilon_t)\left(1 + \frac{1}{\alpha}\right) - 1,
+$$
 
-fee_sell_raw_t = base_fee + slope * mispricing_t
-fee_buy_raw_t  = base_fee - slope * mispricing_t
-```
+where $\epsilon_t = \bar{\delta}_t / y_t = \bar{V}_Y \sqrt{P_t} / (m_t L_t)$ and $\alpha = 10000\,\kappa_{\text{bps}}$ (`k = alpha / V_bar`) comes directly from the exponential noise-demand sensitivity `noise_fee_kappa > 0` in `core/noise_demand.py` (Section 2 of v3, with unmodeled Poisson $c^a = 0$).
 
-with clipping and optional step-size limits:
+Exact algebraic conversion to non-negative Uniswap v3 input-deducted fees (no rebates):
 
-```text
-fee_sell_t = clip_with_step_limit(fee_sell_raw_t, f_min, f_max)
-fee_buy_t  = clip_with_step_limit(fee_buy_raw_t,  f_min, f_max)
-```
+- `X_to_Y` (sell risky `token0`): $f_{X\to Y}^{\text{raw}} = \mathrm{clip}(\mathfrak{p}^*_t, f_{\min}, f_{\max})$
+- `Y_to_X` (buy risky `token0`): $f_{Y\to X}^{\text{raw}} = \mathrm{clip}(\max(0, \mathfrak{m}^*_t) / (1 + \max(0, \mathfrak{m}^*_t)), f_{\min}, f_{\max})$
 
-Sign convention for the rule above:
+The simulator applies the shared bounded step rule (`fee_step_bps_min`/`fee_step_bps_max`) at block open, drives directional noise arrivals via `core.noise_demand.directional_noise_arrival_rates`, and provides runnable scenarios in `configs/scenarios/betancourt_asymmetric_model1.yml` and `configs/scenarios/betancourt_asymmetric_smoke.yml`. See `docs/fee_schedules.md#6-linear_asymmetric` for full operational details and diagnostics.
 
-- `mispricing_t > 0` means the AMM price is high relative to the oracle. Selling into the AMM is the adverse-selection/arbitrage direction, so `fee_sell_t` rises and `fee_buy_t` falls.
-- `mispricing_t < 0` means the AMM price is low relative to the oracle. Buying from the AMM is the adverse-selection/arbitrage direction, so `fee_buy_t` rises and `fee_sell_t` falls.
+## Known limitations of this implementation
 
-This is the closest direct analogue of the paper’s “linear dynamic fees” result. The exact implementation must map `sell`/`buy` to the repository’s token0/token1 swap directions and numéraire conventions before changing simulator behavior.
-
-## Implementation questions for ABM_Uni_v3
-
-Before coding, the following choices should be explicit in YAML and tests:
-
-1. Direction convention: define whether `fee_sell` means selling token0, selling token1, or selling the risky asset `Y` into the pool.
-2. Oracle convention: use the existing CEX/reference price and state whether it is token1 per token0 or token0 per token1.
-3. Mispricing signal: choose log-price gap, tick gap, inventory gap, or a combination.
-4. Timing: compute the asymmetric fees from block-open information and apply them to same-block flow, preserving causal timing.
-5. Bounds: decide whether negative fees are allowed; default ABM implementation should probably clamp to non-negative `f_min` unless the experiment explicitly tests rebates.
-6. Step limits: decide whether sell and buy fees share the existing `fee_step_bps_min`/`fee_step_bps_max` logic or have separate limits.
-7. Diagnostics: record both fee paths separately, plus the signed mispricing signal used to set them.
-
-## Minimal verification checks for implementation
-
-A later code change should include at least these checks:
-
-- when `P_dex = P_oracle`, the two directional fees are equal to the baseline fee, up to clipping;
-- when `P_dex > P_oracle`, the sell/adverse-direction fee is greater than or equal to the buy/opposite-direction fee;
-- when `P_dex < P_oracle`, the buy/adverse-direction fee is greater than or equal to the sell/opposite-direction fee;
-- fee bounds and per-step update limits are respected independently for both directions;
-- the fee signal is causal: it uses only block-open or previously committed state, not realized same-block outcomes.
-
-## Known limitations of this reading note
-
-- The paper’s model has fixed AMM depth and no LP add/remove behavior over the horizon; this differs from the full ABM in this repository.
-- The paper maximizes venue fee revenue, while this repository often evaluates LP PnL, LVR, arbitrage, JIT behavior, and welfare-style diagnostics.
-- The paper’s fees are paid outside the pool and can be negative; Uniswap-style implementation constraints may require non-negative, protocol-valid fees.
-- The paper uses a discrete inventory grid and HJB approximations; a Uniswap v3 pool has concentrated liquidity, ticks, and potentially multiple LP ranges.
+- **Negative fees (rebates) disabled:** the paper’s unconstrained HJB allows $\mathfrak{p}^*, \mathfrak{m}^* < 0$; this implementation floors rebates at $f_{\min} \ge 0$ to remain compatible with non-negative Uniswap v3 input fees.
+- **Arbitrage intensity $c^a$ omitted from $k$:** `ABM_Uni_v3` models deterministic per-block arbitrage rather than Poisson arbitrage with linear intensity $c^a(Z-S)^+\Delta$, so $k = 10000\,\kappa_{\text{bps}}/\bar{V}_Y$ uses only the observable noise-demand elasticity.
+- **Stationary zero-penalty baseline ($\tau \to \infty, \phi = 0$):** the finite-horizon / $\phi > 0$ tridiagonal eigensolver is provided in `core.betancourt_fees.betancourt_th41_tridiagonal_fees` for mathematical verification, while the simulator executes the exact stationary unbounded limit so `simulate(...)` keeps its JEDC-compatible signature with zero free hyperparameters.
+- **Endogenous concentrated liquidity:** unlike the paper's exogenous single-curve CPMM, Uniswap v3 has multiple tick bands and endogenous LP mint/burn/rebalance behavior; the controller uses the local active virtual depth $L_t$ at block open and holds fees unchanged during a liquidity desert (`L_active <= EPS_LIQ`).

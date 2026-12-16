@@ -48,7 +48,7 @@ At a high level, each block `t` follows this structure:
 
 2) **Apply the dynamic fee update**:
    - Volatility/toxicity schedules compute and apply the block fee at the *start* of the block from pre-block information.
-   - The `linear_asymmetric` schedule computes and commits the two directional fees at block open from the signed pre-block DEX/CEX gap.
+   - The `linear_asymmetric` schedule computes and commits the two directional fees at block open from the pre-block state `(pool.price, ref.m, pool.L_active)` via the stationary unbounded limit of Baggiani–Herdegen–Sánchez-Betancourt Theorems 4.1 & 6.1 (`core/betancourt_fees.py`), requiring `noise_fee_kappa > 0`.
    - LVR-feedback schedules, if enabled, commit the previously staged `fee_next` at the start of the next block because their signal uses realized in-block outcomes.
 
 3) **Update bookkeeping benchmark** (LVR rebalancer) at block start:
@@ -127,11 +127,11 @@ The mempool is a Python list of dictionaries `mempool_orders`. These are the ord
   The arb band is constructed from the snapshot `m_ref = cex_ref_for_agents` as:
 
   $$
-  P^{\min} = \frac{m_{\text{ref}}\,r_t}{1+\phi},\qquad
-  P^{\max} = \frac{m_{\text{ref}}(1+\phi)}{r_t}.
+  P^{\min} = \frac{m_{\text{ref}}\,(1 - f_{Y\to X})}{1+\phi},\qquad
+  P^{\max} = \frac{m_{\text{ref}}(1+\phi)}{1 - f_{X\to Y}}.
   $$
 
-  A tiny tolerance is used around the band (`1e-9`) to avoid noisy flip-flopping.
+  Diagnostic series `band_lo` / `band_hi` use the same direction-specific fees (`f_{Y_to_X}` on the lower edge and `f_{X_to_Y}` on the upper edge; identical to `pool.r` in symmetric modes). A tiny tolerance is used around the band (`1e-9`) to avoid noisy flip-flopping.
 - **Profitability filter (pre-trade)**:
   - The arb **previews** the full path on a cloned pool and computes an *expected* net profit that includes flash funding.
   - The arb is skipped if the preview direction is `None` or if `expected_profit <= 0`.
@@ -222,7 +222,10 @@ Both trader types share the same size distribution and micro-step arrival proces
 
 ## Noise Trader
 - Implemented via `maybe_enqueue_noise_trader_intent(...)` and the `'agent': 'noise'` branches in `execute_mempool_orders`.
-- Same size process and arrival process as smart router, but **no best-execution check**: it always enqueues a DEX swap intent (subject to the same direction-specific execution-time slippage gate based on the validated DEX snapshot baseline described above).
+- Same size process as smart router, with **no best-execution check**: it always enqueues a DEX swap intent (subject to the same direction-specific execution-time slippage gate based on the validated DEX snapshot baseline described above).
+- Arrival intensity responds exponentially to committed block-open fees via `core/noise_demand.py` when `noise_fee_kappa > 0`:
+  - In symmetric fee modes, total micro-step arrival intensity is `noise_arrival_rate(noise_lambda_micro, pool.f, noise_fee_kappa)` with 50/50 side assignment.
+  - In `linear_asymmetric` mode, directional intensities are `0.5 * noise_arrival_rate(noise_lambda_micro, f_side, noise_fee_kappa)` for `X_to_Y` and `Y_to_X` independently (implemented equivalently via Poisson superposition/thinning with total rate `rate_xy + rate_yx` and `P(X_to_Y) = rate_xy / (rate_xy + rate_yx)`).
 - Trades execute in shuffled mempool order (arb remains first), and DEX flow PnL is settled at end-of-step `ref.m`.
 
 ---

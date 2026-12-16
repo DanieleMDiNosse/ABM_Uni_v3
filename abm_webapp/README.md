@@ -64,9 +64,11 @@ webapp only lists files that validate against the current `scripts.run.simulate(
 contract; sweep/dashboard YAMLs that are not runnable scenarios are ignored.
 The **Fee schedule preset** dropdown updates `fee_mode` (top-level and
 `simulate.fee_mode`) so quick comparisons keep all other YAML parameters fixed.
-For the `linear_asymmetric` preset it also inserts a default
-`simulate.asymmetric_fee_slope` when that key is absent, because this schedule
-requires a signed DEX/oracle gap gain.
+For the `linear_asymmetric` preset (Baggiani–Herdegen–Sánchez-Betancourt
+Theorems 4.1/6.1) it also inserts a default `simulate.noise_fee_kappa`
+(`ln(2)/9` bps$^{-1}$, matching the A06b `half_at_10bps` benchmark) when that
+key is absent or non-positive, because the optimal markup requires finite
+positive demand elasticity.
 Edit the YAML directly for other exploratory knobs such as `T`, `seed`,
 `block_time`, arrival rates, LP shares, JIT settings, and fee-controller gains.
 YAML configs are strictly validated before starting a run:

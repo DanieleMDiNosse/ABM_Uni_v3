@@ -97,10 +97,33 @@ def test_observer_does_not_change_elastic_native_ledger_or_rng(tmp_path):
         Path(observed['accounting']['path']).read_text())
 
 
-def test_directional_fee_mode_requires_explicit_demand_semantics(tmp_path):
-    with pytest.raises(ValueError, match='symmetric|directional'):
-        simulate(**parameters(tmp_path/'invalid', noise_fee_kappa=.1, fee_mode='linear_asymmetric'))
+def test_directional_fee_mode_requires_positive_kappa_and_applies_directional_rates(tmp_path):
+    with pytest.raises(ValueError, match='noise_fee_kappa > 0'):
+        simulate(**parameters(tmp_path/'invalid', noise_fee_kappa=0.0, fee_mode='linear_asymmetric'))
     assert not (tmp_path/'invalid').exists()
+
+    from core.noise_demand import directional_noise_arrival_rates
+    kappa = math.log(2)/9
+    out = simulate(**parameters(
+        tmp_path/'directional',
+        noise_fee_kappa=kappa,
+        fee_mode='linear_asymmetric',
+        f0=0.0013,
+        f_min=0.00001,
+        f_max=0.05,
+        fee_step_bps_min=0.0,
+        fee_step_bps_max=500.0,
+    ))
+    for t in range(4):
+        r_xy, r_yx, total, _ = directional_noise_arrival_rates(
+            .8, out['fee_x_to_y_series'][t], out['fee_y_to_x_series'][t], kappa
+        )
+        assert out['noise_x_to_y_arrival_rate_series'][t] == pytest.approx(r_xy, rel=1e-14)
+        assert out['noise_y_to_x_arrival_rate_series'][t] == pytest.approx(r_yx, rel=1e-14)
+        assert out['noise_arrival_rate_series'][t] == pytest.approx(total, rel=1e-14)
+    meta = receipt(out)
+    assert meta['effective_exogenous_spec']['noise_demand']['model'] == 'exponential_committed_directional_fee_1bps_v1'
+    assert not {'noise_arrivals', 'noise_side', 'noise_notional'} & set(meta['shared_exogenous_domains'])
 
 
 @pytest.mark.parametrize('kappa', [True, -.1, float('nan'), float('inf')])

@@ -54,3 +54,57 @@ def noise_arrival_rate(reference_rate: float, fee: float, kappa: float) -> float
     if not math.isfinite(result):
         raise ValueError("noise arrival rate overflow for finite inputs")
     return result
+
+
+def directional_noise_arrival_rates(
+    reference_rate: float,
+    fee_x_to_y: float,
+    fee_y_to_x: float,
+    kappa: float,
+) -> tuple[float, float, float, float]:
+    """Return directional noise arrival intensities per one-second microstep.
+
+    Splits the total reference rate symmetrically 50/50 across the two swap
+    directions at the 1 bps anchor, applying the exponential fee response
+    independently to each direction (Baggiani, Herdegen, and Sánchez-Betancourt,
+    arXiv:2506.02869v3, Section 2):
+
+        rate_x_to_y = 0.5 * noise_arrival_rate(reference_rate, fee_x_to_y, kappa)
+        rate_y_to_x = 0.5 * noise_arrival_rate(reference_rate, fee_y_to_x, kappa)
+        total_rate  = rate_x_to_y + rate_y_to_x
+        prob_x_to_y = rate_x_to_y / total_rate   (0.5 when total_rate == 0)
+
+    By Poisson superposition/thinning, drawing ``N ~ Poisson(total_rate)`` and
+    assigning each arrival to ``X_to_Y`` with probability ``prob_x_to_y`` is
+    distributionally identical to two independent side-specific Poisson
+    processes with rates ``rate_x_to_y`` and ``rate_y_to_x``. When
+    ``fee_x_to_y == fee_y_to_x``, ``total_rate`` equals
+    ``noise_arrival_rate(reference_rate, fee_x_to_y, kappa)`` and
+    ``prob_x_to_y == 0.5`` exactly.
+    """
+    try:
+        full_x_to_y = noise_arrival_rate(reference_rate, fee_x_to_y, kappa)
+    except ValueError as exc:
+        msg = str(exc)
+        if msg.startswith("fee "):
+            raise ValueError(msg.replace("fee ", "fee_x_to_y ", 1)) from exc
+        raise
+
+    try:
+        full_y_to_x = noise_arrival_rate(reference_rate, fee_y_to_x, kappa)
+    except ValueError as exc:
+        msg = str(exc)
+        if msg.startswith("fee "):
+            raise ValueError(msg.replace("fee ", "fee_y_to_x ", 1)) from exc
+        raise
+
+    rate_x_to_y = 0.5 * float(full_x_to_y)
+    rate_y_to_x = 0.5 * float(full_y_to_x)
+    total_rate = rate_x_to_y + rate_y_to_x
+    if not math.isfinite(total_rate):
+        raise ValueError("directional noise arrival rate overflow for finite inputs")
+    if fee_x_to_y == fee_y_to_x:
+        # Preserve exact symmetry and bit-identical total_rate when both sides match.
+        return rate_x_to_y, rate_y_to_x, float(full_x_to_y), 0.5
+    prob_x_to_y = rate_x_to_y / total_rate if total_rate > 0.0 else 0.5
+    return rate_x_to_y, rate_y_to_x, total_rate, prob_x_to_y
