@@ -74,7 +74,11 @@ from scipy.stats import pearsonr, spearmanr
 from core import accounting
 from core.accounting import ATOL, COHORTS, RTOL, TAKERS
 from core.accounting_indexed import verify_accounting
-from core.noise_demand import directional_noise_arrival_rates
+from core.noise_demand import (
+    VALID_NOISE_DEMAND_MODES,
+    all_in_cex_noise_arrival_rates,
+    directional_noise_arrival_rates,
+)
 from core.utils import load_simulation_parameters
 from scripts.analysis import revision_design as rd
 from scripts.run import SUPPORTED_RECORD_KEYS, simulate
@@ -112,6 +116,7 @@ CONFIG_FIELDS = {
     "contract",
     "scope",
     "source_scenario",
+    "noise_demand_mode",
     "sensitivities",
     "static_bps",
     "calibration_seeds",
@@ -339,8 +344,8 @@ def _close(a: float, b: float, label: str, *, abs_tol: float = 1e-7, rel_tol: fl
 
 
 # --------------------------------------------------------------------------- Config & design
-def _valid_seed_list(seeds: Any, name: str) -> List[int]:
-    if not isinstance(seeds, list) or not seeds:
+def _valid_seed_list(seeds: Any, name: str, *, allow_empty: bool = False) -> List[int]:
+    if not isinstance(seeds, list) or (not allow_empty and not seeds):
         raise ValueError(f"{name} must be a non-empty list of integers")
     if any(type(s) is not int or s < 0 for s in seeds):
         raise ValueError(f"{name} entries must be non-negative integers")
@@ -357,6 +362,8 @@ def validate_config(cfg: Mapping[str, Any]) -> Tuple[Path, Dict[str, Any]]:
         raise ValueError("schema_version must be integer 1")
     if cfg["contract"] != CONTRACT:
         raise ValueError(f"contract must equal {CONTRACT!r}")
+    if not isinstance(cfg["noise_demand_mode"], str) or cfg["noise_demand_mode"] not in VALID_NOISE_DEMAND_MODES:
+        raise ValueError(f"noise_demand_mode must be one of {VALID_NOISE_DEMAND_MODES}")
     if tuple(cfg["sensitivities"]) != SENSITIVITY_ORDER:
         raise ValueError(f"sensitivities must equal {list(SENSITIVITY_ORDER)}")
     if (
@@ -366,7 +373,12 @@ def validate_config(cfg: Mapping[str, Any]) -> Tuple[Path, Dict[str, Any]]:
     ):
         raise ValueError(f"static_bps must equal {list(STATIC_GRID_BPS)}")
 
-    cal_seeds = _valid_seed_list(cfg["calibration_seeds"], "calibration_seeds")
+    scope = cfg["scope"]
+    cal_seeds = _valid_seed_list(
+        cfg["calibration_seeds"],
+        "calibration_seeds",
+        allow_empty=(scope == "fee_only_diagnostic_1000_200"),
+    )
     eval_seeds = _valid_seed_list(cfg["evaluation_seeds"], "evaluation_seeds")
     if set(cal_seeds) & set(eval_seeds):
         raise ValueError("calibration_seeds and evaluation_seeds must be disjoint")
@@ -390,13 +402,24 @@ def validate_config(cfg: Mapping[str, Any]) -> Tuple[Path, Dict[str, Any]]:
         raise ValueError("workers must be in [1, 64]")
 
     prod_seeds = set(PRODUCTION_CALIBRATION_SEEDS) | set(PRODUCTION_EVALUATION_SEEDS)
-    scope = cfg["scope"]
-    if scope == "long_13000_3000_32w":
-        if (blocks, start_block, workers) != (13000, 3000, 32):
-            raise ValueError("Production scope requires blocks=13000, start_block=3000, workers=32")
+    if scope in ("long_13000_3000_32w", "long_13000_3000_10w"):
+        expected_w = 32 if scope == "long_13000_3000_32w" else 10
+        if (blocks, start_block, workers) != (13000, 3000, expected_w):
+            raise ValueError(
+                f"Production scope {scope!r} requires blocks=13000, start_block=3000, workers={expected_w}"
+            )
         if cal_seeds != PRODUCTION_CALIBRATION_SEEDS or eval_seeds != PRODUCTION_EVALUATION_SEEDS:
             raise ValueError(
                 "Production scope requires calibration_seeds [41001, 41002] and evaluation_seeds 42001..42010"
+            )
+    elif scope == "fee_only_diagnostic_1000_200":
+        if cfg["noise_demand_mode"] != "fee_only":
+            raise ValueError("fee_only_diagnostic_1000_200 requires noise_demand_mode='fee_only'")
+        if (blocks, start_block) != (1000, 200) or not (1 <= workers <= 32):
+            raise ValueError("fee_only_diagnostic_1000_200 requires blocks=1000, start_block=200, workers in [1,32]")
+        if cal_seeds != [] or eval_seeds != PRODUCTION_EVALUATION_SEEDS:
+            raise ValueError(
+                "fee_only_diagnostic_1000_200 requires calibration_seeds=[] and evaluation_seeds 42001..42010"
             )
     elif scope == "pilot_200_40_2w":
         if (blocks, start_block) != (200, 40) or workers not in (1, 2, 4):
@@ -459,6 +482,8 @@ def _make_job(split: str, model: str, sensitivity: str, jit: str, policy: str, s
 
 def enumerate_calibration_jobs(cfg: Mapping[str, Any]) -> List[Dict[str, Any]]:
     validate_config(cfg)
+    if cfg["scope"] == "fee_only_diagnostic_1000_200":
+        return []
     jobs: List[Dict[str, Any]] = []
     for model, sens in CALIBRATION_CELLS:
         for policy in DYNAMIC_POLICIES:
@@ -471,6 +496,14 @@ def enumerate_evaluation_blocks(cfg: Mapping[str, Any]) -> Dict[str, List[Dict[s
     """Return analytical block memberships (canonical jobs; Block B reuses Block A)."""
     validate_config(cfg)
     eval_seeds = cfg["evaluation_seeds"]
+    if cfg["scope"] == "fee_only_diagnostic_1000_200":
+        diag_jobs = [
+            _make_job("evaluation", "Model1", sens, "off", pol, seed)
+            for sens in cfg["sensitivities"]
+            for pol in DYNAMIC_POLICIES
+            for seed in eval_seeds
+        ]
+        return {"BlockA_FeeOnly_Diagnostic": diag_jobs}
     static_grid = [f"static_{bp}bps" for bp in cfg["static_bps"]]
     block_a_policies = list(CORE_FOUR_POLICIES) + static_grid
 
@@ -574,6 +607,7 @@ def build_sim_params(
         flash_loan_fee=0.0001,
         external_impact_scale=1.0,
         noise_fee_kappa=SENSITIVITIES[sens],
+        noise_demand_mode=str(cfg["noise_demand_mode"]),
         rng_protocol="indexed_v1",
         rng_trace=False,
         accounting_trace=True,
@@ -693,9 +727,13 @@ def verify_cell_evidence(
     r_yx = native["noise_y_to_x_arrival_rate_series"]
     ref_rate = float(params["noise_trades_per_second"])
     kappa = float(params["noise_fee_kappa"])
+    nd_mode = str(params["noise_demand_mode"])
     is_asymmetric = params["fee_mode"] == "linear_asymmetric"
     is_static = params["fee_mode"] == "static"
     static_f0 = float(params["f0"])
+    dex_series = native["DEX_price"]
+    cex_series = native["CEX_price"]
+    initial_m = float(snap[-1, "passive"]["m"])
 
     for t in range(n):
         xy = float(f_xy[t])
@@ -708,7 +746,19 @@ def verify_cell_evidence(
             _close(xy, yx, "symmetric directional fees", abs_tol=1e-12, rel_tol=1e-12)
         if is_static:
             _close(mid, static_f0, "static fee invariance", abs_tol=1e-12, rel_tol=1e-12)
-        exp_xy, exp_yx, exp_tot, _ = directional_noise_arrival_rates(ref_rate, xy, yx, kappa)
+        if nd_mode == "all_in_cex":
+            p_open = initial_m if t == 0 else float(dex_series[t - 1])
+            m_open = initial_m if t == 0 else float(cex_series[t - 1])
+            exp_xy, exp_yx, exp_tot, _ = all_in_cex_noise_arrival_rates(
+                ref_rate,
+                xy,
+                yx,
+                kappa,
+                dex_price=p_open,
+                oracle_price=m_open,
+            )
+        else:
+            exp_xy, exp_yx, exp_tot, _ = directional_noise_arrival_rates(ref_rate, xy, yx, kappa)
         _close(float(r_xy[t]), exp_xy, "noise X->Y arrival rate", abs_tol=1e-14, rel_tol=1e-12)
         _close(float(r_yx[t]), exp_yx, "noise Y->X arrival rate", abs_tol=1e-14, rel_tol=1e-12)
         _close(float(r_tot[t]), exp_tot, "noise total arrival rate", abs_tol=1e-14, rel_tol=1e-12)
@@ -737,11 +787,12 @@ def verify_cell_evidence(
     if int(receipt.get("seed", -1)) != int(job["seed"]) or int(receipt.get("completed_blocks", -1)) != n:
         raise ValueError("RNG receipt seed/horizon mismatch")
     nd_spec = receipt.get("effective_exogenous_spec", {}).get("noise_demand", {})
-    expected_nd_model = (
-        "exponential_committed_directional_fee_1bps_v1"
-        if is_asymmetric
-        else "exponential_committed_fee_1bps_v1"
-    )
+    if nd_mode == "all_in_cex":
+        expected_nd_model = "exponential_committed_all_in_cex_1bps_v1"
+    elif is_asymmetric:
+        expected_nd_model = "exponential_committed_directional_fee_1bps_v1"
+    else:
+        expected_nd_model = "exponential_committed_fee_1bps_v1"
     if nd_spec.get("model") != expected_nd_model:
         raise ValueError(
             f"Unexpected RNG noise_demand model: {nd_spec.get('model')!r} (expected {expected_nd_model!r})"
@@ -850,11 +901,35 @@ def _run_cell_worker(
 def _map_jobs(
     tasks: Sequence[Tuple[str, Dict[str, Any], Dict[str, Any], Dict[str, Any], Optional[Dict[str, Any]]]],
     workers: int,
+    *,
+    stage_label: str = "run",
 ) -> List[Dict[str, Any]]:
-    if workers == 1 or len(tasks) <= 1:
+    total = len(tasks)
+    if total == 0:
+        return []
+    t_stage = time.monotonic()
+
+    def _log_done(done_count: int, job: Mapping[str, Any], res: Mapping[str, Any]) -> None:
+        wall = round(time.monotonic() - t_stage, 1)
+        print(
+            f"[{stage_label} {done_count:3d}/{total}] {res['status']:8s} "
+            f"{job['model']}/{job['sensitivity']}/jit={job['jit']}/{job['policy']}/seed={job['seed']} "
+            f"({res['elapsed']}s, stage={wall}s)",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    if workers == 1 or total <= 1:
+        out: List[Dict[str, Any]] = []
         with _single_thread_env():
-            return [_run_cell_worker(t) for t in tasks]
+            for i, task in enumerate(tasks, start=1):
+                res = _run_cell_worker(task)
+                _log_done(i, task[3], res)
+                out.append(res)
+        return out
+
     results: Dict[int, Dict[str, Any]] = {}
+    completed = 0
     with _single_thread_env(), ProcessPoolExecutor(
         max_workers=workers,
         mp_context=multiprocessing.get_context("spawn"),
@@ -869,20 +944,23 @@ def _map_jobs(
                 idx, task = item
                 pending[pool.submit(_run_cell_worker, task)] = idx
 
-        for _ in range(min(workers, len(tasks))):
+        for _ in range(min(workers, total)):
             submit_next()
         try:
             while pending:
                 done, _ = wait(pending, return_when=FIRST_COMPLETED)
                 for fut in done:
                     idx = pending.pop(fut)
-                    results[idx] = fut.result()
+                    res = fut.result()
+                    results[idx] = res
+                    completed += 1
+                    _log_done(completed, tasks[idx][3], res)
                     submit_next()
         except BaseException:
             for fut in pending:
                 fut.cancel()
             raise
-    return [results[i] for i in range(len(tasks))]
+    return [results[i] for i in range(total)]
 
 
 # --------------------------------------------------------------------------- Calibration freeze
@@ -951,6 +1029,16 @@ def compute_frozen_benchmarks(
     start_block = int(cfg["start_block"])
     end_block = int(cfg["blocks"])
     cal_jobs = enumerate_calibration_jobs(cfg)
+    if not cal_jobs:
+        return {
+            "contract": CONTRACT,
+            "scope": cfg["scope"],
+            "noise_demand_mode": str(cfg["noise_demand_mode"]),
+            "start_block": start_block,
+            "end_block_exclusive": end_block,
+            "calibration_seeds": [],
+            "cells": {},
+        }
 
     per_cell: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
         _cell_key(m, s): {p: [] for p in DYNAMIC_POLICIES} for m, s in CALIBRATION_CELLS
@@ -1019,6 +1107,7 @@ def compute_frozen_benchmarks(
     return {
         "contract": CONTRACT,
         "scope": cfg["scope"],
+        "noise_demand_mode": str(cfg["noise_demand_mode"]),
         "start_block": start_block,
         "end_block_exclusive": end_block,
         "calibration_seeds": list(cfg["calibration_seeds"]),
@@ -1170,6 +1259,9 @@ def _extract_run_window_context(
     r_tot = np.asarray(native["noise_arrival_rate_series"][start_block:end_block], dtype=float)
     r_xy = np.asarray(native["noise_x_to_y_arrival_rate_series"][start_block:end_block], dtype=float)
     r_yx = np.asarray(native["noise_y_to_x_arrival_rate_series"][start_block:end_block], dtype=float)
+    dex_arr = np.asarray(native["DEX_price"][start_block:end_block], dtype=float)
+    cex_arr = np.asarray(native["CEX_price"][start_block:end_block], dtype=float)
+    abs_gap_bps = np.abs(np.log(dex_arr) - np.log(cex_arr)) * 1e4
 
     def cum_delta(key: str) -> float:
         arr = np.asarray(native[key], dtype=float)
@@ -1185,6 +1277,9 @@ def _extract_run_window_context(
         "mean_fee_y_to_x_bps": float(1e4 * np.mean(f_yx)),
         "mean_abs_fee_spread_bps": float(1e4 * np.mean(spread)),
         "max_abs_fee_spread_bps": float(1e4 * np.max(spread)),
+        "mean_abs_gap_bps": float(np.mean(abs_gap_bps)),
+        "max_abs_gap_bps": float(np.max(abs_gap_bps)),
+        "end_abs_gap_bps": float(abs_gap_bps[-1]),
         "effective_fee_vw_bps": to_bps(sw["effective_fee_vw"]),
         "effective_fee_x_to_y_vw_bps": to_bps(sw["effective_fee_x_to_y_vw"]),
         "effective_fee_y_to_x_vw_bps": to_bps(sw["effective_fee_y_to_x_vw"]),
@@ -1566,6 +1661,9 @@ def build_reports(
         "effective_fee_smart_vw_bps",
         "effective_fee_arb_vw_bps",
         "mean_abs_fee_spread_bps",
+        "mean_abs_gap_bps",
+        "max_abs_gap_bps",
+        "end_abs_gap_bps",
         "smart_dex_share",
         "expected_noise_arrivals_total",
         "noise_dex_swaps_total",
@@ -1622,6 +1720,8 @@ def build_reports(
         "effective_fee_vw_bps",
         "effective_fee_arb_vw_bps",
         "effective_fee_noise_vw_bps",
+        "mean_abs_gap_bps",
+        "max_abs_gap_bps",
     )
     by_seed_index = {
         (r["model"], r["sensitivity"], r["jit"], r["policy"], r["cohort"], int(r["seed"])): r for r in eval_win
@@ -1666,71 +1766,84 @@ def build_reports(
                     )
 
     # Block C: JIT counterfactual (Model1 moderate jit=on vs jit=off) and advantage erosion.
+    jit_fieldnames = [
+        "contrast_kind",
+        "policy_or_pair",
+        "cohort",
+        "metric",
+        "n",
+        "mean",
+        "SD",
+        "MCSE",
+        "pos_count",
+        "neg_count",
+    ]
     jit_rows: List[Dict[str, Any]] = []
-    for pol in CORE_FOUR_POLICIES:
-        for cohort in ("ordinary", "passive", "active", "jit"):
-            for metric in ("H_y", "fee_flow_y", "lvr_flow_residual_y", "flash_cost_y", "smart_dex_share"):
-                diffs = []
-                for s in eval_seeds:
-                    v_on = by_seed_index["Model1", "moderate", "on", pol, cohort, s][metric]
-                    v_off = by_seed_index["Model1", "moderate", "off", pol, cohort, s][metric]
-                    if v_on is not None and v_off is not None:
-                        diffs.append(float(v_on) - float(v_off))
-                st = _sample_stats(diffs)
-                jit_rows.append(
-                    {
-                        "contrast_kind": "jit_on_minus_off",
-                        "policy_or_pair": pol,
-                        "cohort": cohort,
-                        "metric": metric,
-                        "n": st["n"],
-                        "mean": st["mean"],
-                        "SD": st["SD"],
-                        "MCSE": st["MCSE"],
-                        "pos_count": sum(1 for d in diffs if d > 0.0),
-                        "neg_count": sum(1 for d in diffs if d < 0.0),
-                    }
-                )
+    if any(r["jit"] == "on" for r in eval_win):
+        for pol in CORE_FOUR_POLICIES:
+            for cohort in ("ordinary", "passive", "active", "jit"):
+                for metric in ("H_y", "fee_flow_y", "lvr_flow_residual_y", "flash_cost_y", "smart_dex_share"):
+                    diffs = []
+                    for s in eval_seeds:
+                        v_on = by_seed_index["Model1", "moderate", "on", pol, cohort, s][metric]
+                        v_off = by_seed_index["Model1", "moderate", "off", pol, cohort, s][metric]
+                        if v_on is not None and v_off is not None:
+                            diffs.append(float(v_on) - float(v_off))
+                    st = _sample_stats(diffs)
+                    jit_rows.append(
+                        {
+                            "contrast_kind": "jit_on_minus_off",
+                            "policy_or_pair": pol,
+                            "cohort": cohort,
+                            "metric": metric,
+                            "n": st["n"],
+                            "mean": st["mean"],
+                            "SD": st["SD"],
+                            "MCSE": st["MCSE"],
+                            "pos_count": sum(1 for d in diffs if d > 0.0),
+                            "neg_count": sum(1 for d in diffs if d < 0.0),
+                        }
+                    )
 
-    for dyn, ref in (
-        ("linear_asymmetric", "matched_betancourt"),
-        ("toxicity", "matched_toxicity"),
-        ("linear_asymmetric", "toxicity"),
-    ):
-        for metric in ("H_y", "fee_flow_y", "lvr_flow_residual_y"):
-            g_off_list, g_on_list, erosion_list = [], [], []
-            for s in eval_seeds:
-                g_off = (
-                    float(by_seed_index["Model1", "moderate", "off", dyn, "ordinary", s][metric])
-                    - float(by_seed_index["Model1", "moderate", "off", ref, "ordinary", s][metric])
-                )
-                g_on = (
-                    float(by_seed_index["Model1", "moderate", "on", dyn, "ordinary", s][metric])
-                    - float(by_seed_index["Model1", "moderate", "on", ref, "ordinary", s][metric])
-                )
-                g_off_list.append(g_off)
-                g_on_list.append(g_on)
-                erosion_list.append(g_off - g_on)
-            for label, vals in (
-                ("advantage_jit_off", g_off_list),
-                ("advantage_jit_on", g_on_list),
-                ("erosion_off_minus_on", erosion_list),
-            ):
-                st = _sample_stats(vals)
-                jit_rows.append(
-                    {
-                        "contrast_kind": label,
-                        "policy_or_pair": f"{dyn}_minus_{ref}",
-                        "cohort": "ordinary",
-                        "metric": metric,
-                        "n": st["n"],
-                        "mean": st["mean"],
-                        "SD": st["SD"],
-                        "MCSE": st["MCSE"],
-                        "pos_count": sum(1 for d in vals if d > 0.0),
-                        "neg_count": sum(1 for d in vals if d < 0.0),
-                    }
-                )
+        for dyn, ref in (
+            ("linear_asymmetric", "matched_betancourt"),
+            ("toxicity", "matched_toxicity"),
+            ("linear_asymmetric", "toxicity"),
+        ):
+            for metric in ("H_y", "fee_flow_y", "lvr_flow_residual_y"):
+                g_off_list, g_on_list, erosion_list = [], [], []
+                for s in eval_seeds:
+                    g_off = (
+                        float(by_seed_index["Model1", "moderate", "off", dyn, "ordinary", s][metric])
+                        - float(by_seed_index["Model1", "moderate", "off", ref, "ordinary", s][metric])
+                    )
+                    g_on = (
+                        float(by_seed_index["Model1", "moderate", "on", dyn, "ordinary", s][metric])
+                        - float(by_seed_index["Model1", "moderate", "on", ref, "ordinary", s][metric])
+                    )
+                    g_off_list.append(g_off)
+                    g_on_list.append(g_on)
+                    erosion_list.append(g_off - g_on)
+                for label, vals in (
+                    ("advantage_jit_off", g_off_list),
+                    ("advantage_jit_on", g_on_list),
+                    ("erosion_off_minus_on", erosion_list),
+                ):
+                    st = _sample_stats(vals)
+                    jit_rows.append(
+                        {
+                            "contrast_kind": label,
+                            "policy_or_pair": f"{dyn}_minus_{ref}",
+                            "cohort": "ordinary",
+                            "metric": metric,
+                            "n": st["n"],
+                            "mean": st["mean"],
+                            "SD": st["SD"],
+                            "MCSE": st["MCSE"],
+                            "pos_count": sum(1 for d in vals if d > 0.0),
+                            "neg_count": sum(1 for d in vals if d < 0.0),
+                        }
+                    )
 
     # Write all reports atomically.
     rep_dir = output_dir / "reports"
@@ -1738,7 +1851,7 @@ def build_reports(
     _atomic_write_csv(rep_dir / "replicas.csv", replica_rows)
     _atomic_write_csv(rep_dir / "summary.csv", summary_rows)
     _atomic_write_csv(rep_dir / "paired_contrasts.csv", paired_rows)
-    _atomic_write_csv(rep_dir / "jit_erosion.csv", jit_rows)
+    _atomic_write_csv(rep_dir / "jit_erosion.csv", jit_rows, fieldnames=jit_fieldnames)
     _atomic_write_csv(rep_dir / "a12_directional_signal.csv", a12_signal_rows)
     _atomic_write_csv(rep_dir / "a12_directional_bins.csv", a12_bin_rows)
     _atomic_write_csv(rep_dir / "temporal_quarters.csv", quarter_rows)
@@ -1747,6 +1860,7 @@ def build_reports(
     campaign_summary = {
         "contract": CONTRACT,
         "scope": cfg["scope"],
+        "noise_demand_mode": str(cfg["noise_demand_mode"]),
         "blocks": end_block,
         "start_block": start_block,
         "calibration_runs": len(cal_jobs),
@@ -1876,6 +1990,7 @@ def run_campaign(
             "validated": True,
             "contract": CONTRACT,
             "scope": cfg["scope"],
+            "noise_demand_mode": str(cfg["noise_demand_mode"]),
             "calibration_jobs": len(cal_jobs),
             "evaluation_jobs": len(eval_jobs),
             "total_unique_jobs": len(cal_jobs) + len(eval_jobs),
@@ -1904,12 +2019,12 @@ def run_campaign(
     t0 = time.monotonic()
     workers = int(cfg["workers"])
     cal_tasks = [(str(output_dir), dict(cfg), base, job, None) for job in cal_jobs]
-    cal_res = _map_jobs(cal_tasks, workers)
+    cal_res = _map_jobs(cal_tasks, workers, stage_label="cal")
 
     frozen = freeze_or_verify_benchmarks(cfg, base, output_dir, read_only=False)
 
     eval_tasks = [(str(output_dir), dict(cfg), base, job, frozen) for job in eval_jobs]
-    eval_res = _map_jobs(eval_tasks, workers)
+    eval_res = _map_jobs(eval_tasks, workers, stage_label="eval")
 
     report_receipt = build_reports(cfg, base, output_dir, frozen)
     verify_res = verify_campaign(cfg, base, output_dir)

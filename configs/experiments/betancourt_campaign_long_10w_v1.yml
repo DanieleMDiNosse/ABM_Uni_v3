@@ -1,0 +1,18 @@
+# Full production appendix campaign (local 16-core workstation envelope: 10 workers)
+# for Betancourt directional dynamic fees under CEX-relative all-in noise demand
+# (noise_demand_mode: all_in_cex) and the exact Feller-satisfying Heston benchmark.
+#
+# Identical 272 canonical jobs, horizon (T=13000, start=3000), and seeds as
+# betancourt_campaign_long_v1.yml (32w cluster config).
+schema_version: 1
+contract: betancourt_campaign_v1
+scope: long_13000_3000_10w
+source_scenario: configs/scenarios/jedc_revision_feller_v1.yml
+noise_demand_mode: all_in_cex
+sensitivities: [moderate, strong]
+static_bps: [5, 10, 15, 30]
+calibration_seeds: [41001, 41002]
+evaluation_seeds: [42001, 42002, 42003, 42004, 42005, 42006, 42007, 42008, 42009, 42010]
+blocks: 13000
+start_block: 3000
+workers: 10

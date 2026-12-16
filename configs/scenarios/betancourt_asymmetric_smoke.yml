@@ -26,6 +26,7 @@ simulate:
   smart_trades_per_second: 0.16
   noise_trades_per_second: 0.16
   noise_fee_kappa: 0.07701635339554948
+  noise_demand_mode: all_in_cex
   trader_mean: 2.5
   trader_sigma: 1.5
   theta_T: 1.0

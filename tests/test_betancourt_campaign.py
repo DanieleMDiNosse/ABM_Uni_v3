@@ -15,12 +15,13 @@ from scripts.analysis import signal_diagnostics as sd
 ROOT = bc.ROOT
 
 
-def _smoke_cfg(*, eval_seeds=None, workers: int = 2) -> dict:
+def _smoke_cfg(*, eval_seeds=None, workers: int = 2, noise_demand_mode: str = "all_in_cex") -> dict:
     return {
         "schema_version": 1,
         "contract": bc.CONTRACT,
         "scope": "technical_smoke",
         "source_scenario": "configs/scenarios/jedc_revision_feller_v1.yml",
+        "noise_demand_mode": noise_demand_mode,
         "sensitivities": ["moderate", "strong"],
         "static_bps": [5, 10, 15, 30],
         "calibration_seeds": [49101],
@@ -34,9 +35,13 @@ def _smoke_cfg(*, eval_seeds=None, workers: int = 2) -> dict:
 def test_real_pilot_and_production_yaml_configs_validate_and_count() -> None:
     pilot_cfg = yaml.safe_load((ROOT / "configs/experiments/betancourt_campaign_pilot_v1.yml").read_text())
     long_cfg = yaml.safe_load((ROOT / "configs/experiments/betancourt_campaign_long_v1.yml").read_text())
+    long_10w_cfg = yaml.safe_load((ROOT / "configs/experiments/betancourt_campaign_long_10w_v1.yml").read_text())
+    diag_cfg = yaml.safe_load((ROOT / "configs/experiments/betancourt_fee_only_diagnostic_v1.yml").read_text())
 
     bc.validate_config(pilot_cfg)
     bc.validate_config(long_cfg)
+    bc.validate_config(long_10w_cfg)
+    bc.validate_config(diag_cfg)
 
     pilot_cal = bc.enumerate_calibration_jobs(pilot_cfg)
     pilot_eval = bc.enumerate_evaluation_jobs(pilot_cfg)
@@ -54,6 +59,11 @@ def test_real_pilot_and_production_yaml_configs_validate_and_count() -> None:
     assert len(long_cal) == 12
     assert len(long_eval) == 260
     assert len(long_cal) + len(long_eval) == 272
+    assert bc.enumerate_calibration_jobs(long_10w_cfg) == long_cal
+    assert bc.enumerate_evaluation_jobs(long_10w_cfg) == long_eval
+
+    assert bc.enumerate_calibration_jobs(diag_cfg) == []
+    assert len(bc.enumerate_evaluation_jobs(diag_cfg)) == 40
 
 
 def test_validate_config_rejects_seed_overlaps_and_invalid_windows() -> None:
@@ -91,6 +101,11 @@ def test_validate_config_rejects_seed_overlaps_and_invalid_windows() -> None:
     bad = _smoke_cfg()
     bad["scope"] = "unapproved_scope"
     with pytest.raises(ValueError, match="Unsupported scope"):
+        bc.validate_config(bad)
+
+    # Invalid noise_demand_mode
+    bad = _smoke_cfg(noise_demand_mode="bogus_mode")
+    with pytest.raises(ValueError, match="noise_demand_mode"):
         bc.validate_config(bad)
 
 
@@ -230,6 +245,9 @@ def test_end_to_end_smoke_validate_compute_verify_resume_and_tamper(tmp_path: Pa
     assert math.isfinite(float(la_mod["H_y_mean"]))
     assert math.isfinite(float(la_mod["H_y_SD"]))
     assert math.isfinite(float(la_mod["H_y_MCSE"]))
+    assert math.isfinite(float(la_mod["mean_abs_gap_bps_mean"]))
+    assert math.isfinite(float(la_mod["max_abs_gap_bps_mean"]))
+    assert math.isfinite(float(la_mod["end_abs_gap_bps_mean"]))
 
     with (rep_dir / "jit_erosion.csv").open() as fh:
         jit_rows = list(csv.DictReader(fh))

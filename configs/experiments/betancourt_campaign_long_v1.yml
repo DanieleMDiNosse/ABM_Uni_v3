@@ -1,6 +1,7 @@
-# Full production cluster campaign for incorporating Betancourt directional dynamic fees
-# into the JEDC manuscript under the exact Feller-satisfying Heston benchmark
-# (2*kappa*theta/sigma_v^2 = 1.10, rho = 0, mu = 0, QE-M/128, indexed_v1, B = 5s).
+# Full production cluster campaign for the Betancourt directional dynamic fee appendix
+# under the exact Feller-satisfying Heston benchmark (2*kappa*theta/sigma_v^2 = 1.10,
+# rho = 0, mu = 0, QE-M/128, indexed_v1, B = 5s) with CEX-relative all-in noise demand
+# (noise_demand_mode: all_in_cex, consistent with arXiv:2506.02869v3 Section 2 HJB).
 #
 # Horizon T=13000 (burn-in 3000, post-burn-in [3000, 13000)), 2 calibration seeds + 10 eval seeds.
 # Total unique runs: 12 calibration + 260 evaluation = 272 runs (32 workers).
@@ -9,6 +10,7 @@ schema_version: 1
 contract: betancourt_campaign_v1
 scope: long_13000_3000_32w
 source_scenario: configs/scenarios/jedc_revision_feller_v1.yml
+noise_demand_mode: all_in_cex
 sensitivities: [moderate, strong]
 static_bps: [5, 10, 15, 30]
 calibration_seeds: [41001, 41002]

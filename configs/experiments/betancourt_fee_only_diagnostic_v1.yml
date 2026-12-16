@@ -1,0 +1,17 @@
+# Section A.2 Appendix diagnostic: direct transplantation of Betancourt stationary
+# optimal fees into our ABM's fee-only, price-blind noise demand (noise_demand_mode: fee_only).
+# Evaluates Model1 (jit=off) across moderate and strong kappa for {linear_asymmetric, toxicity}
+# on the exact same 10 evaluation seeds (42001..42010) at T=1000 (burn-in 200, window [200, 1000)).
+# Total unique runs: 0 calibration + 40 evaluation = 40 runs (10 workers).
+schema_version: 1
+contract: betancourt_campaign_v1
+scope: fee_only_diagnostic_1000_200
+source_scenario: configs/scenarios/jedc_revision_feller_v1.yml
+noise_demand_mode: fee_only
+sensitivities: [moderate, strong]
+static_bps: [5, 10, 15, 30]
+calibration_seeds: []
+evaluation_seeds: [42001, 42002, 42003, 42004, 42005, 42006, 42007, 42008, 42009, 42010]
+blocks: 1000
+start_block: 200
+workers: 10

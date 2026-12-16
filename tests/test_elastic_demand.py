@@ -76,7 +76,11 @@ def test_preflight_is_read_only_and_fresh(tmp_path):
     result = e.preflight(design(), out)
     assert not out.exists() and list(tmp_path.iterdir()) == []
     assert result['jobs'] == e.plan(design())
-    assert result['historical']['parameter_migration'] == {'noise_fee_kappa': 0, 'external_impact_scale': 1}
+    assert result['historical']['parameter_migration'] == {
+        'noise_fee_kappa': 0,
+        'external_impact_scale': 1,
+        'noise_demand_mode': 'fee_only',
+    }
     assert result['historical']['fresh_seed'] == 1109
     assert result['historical']['a07_reserved_seeds'] == [1009, 1010, 1011, 1012]
 

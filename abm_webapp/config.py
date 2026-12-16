@@ -50,6 +50,7 @@ _SIMULATE_BOUNDS: Dict[str, Tuple[type, Optional[float], Optional[float], bool]]
     "fee_use_ewma": (bool, None, None, False),
     "asymmetric_fee_slope": (float, 0.0, None, False),
     "noise_fee_kappa": (float, 0.0, None, False),
+    "noise_demand_mode": (str, None, None, False),
     "smart_trades_per_second": (float, 0.0, None, False),
     "noise_trades_per_second": (float, 0.0, None, False),
     "narrow_mints_per_second": (float, 0.0, None, False),
@@ -79,6 +80,7 @@ _VALID_FEE_MODES: Set[str] = {
     "linear_asymmetric",
 }
 _VALID_SIGMA_MODES: Set[str] = {"static", "heston"}
+_VALID_NOISE_DEMAND_MODES: Set[str] = {"fee_only", "all_in_cex"}
 
 
 def safe_load_yaml(text: str, *, max_bytes: int = MAX_YAML_BYTES) -> Tuple[Optional[Dict[str, Any]], str]:
@@ -219,6 +221,13 @@ def validate_scenario(text: str) -> Tuple[Optional[Dict[str, Any]], str]:
             errors.append(
                 "simulate.fee_mode='linear_asymmetric' (Betancourt Thm 4.1/6.1) requires "
                 "simulate.noise_fee_kappa > 0."
+            )
+
+    if simulate_block.get("noise_demand_mode") is not None:
+        raw_ndm = str(simulate_block.get("noise_demand_mode")).strip()
+        if raw_ndm not in _VALID_NOISE_DEMAND_MODES:
+            errors.append(
+                f"simulate.noise_demand_mode={raw_ndm!r} must be one of {sorted(_VALID_NOISE_DEMAND_MODES)}."
             )
 
     if str(simulate_block.get("cex_sigma_mode", "static")).lower() == "heston":

@@ -124,3 +124,81 @@ def test_directional_rates_zero_reference_and_validation():
         directional_noise_arrival_rates(1.0, -0.001, 0.0001, 0.1)
     with pytest.raises(ValueError, match="fee_y_to_x"):
         directional_noise_arrival_rates(1.0, 0.0001, 1.0, 0.1)
+
+
+def test_all_in_cex_rates_self_stabilize_betancourt_when_floor_binds():
+    from core.betancourt_fees import betancourt_stationary_optimal_fees
+    from core.noise_demand import all_in_cex_noise_arrival_rates, directional_noise_arrival_rates
+
+    kappa = math.log(2.0) / 9.0
+    # Pool overpriced by +25 bps (> 1/alpha ~ 12.98 bps), so Y->X hits f_min=0.1 bps.
+    P, m = 2005.0, 2000.0
+    quote = betancourt_stationary_optimal_fees(
+        dex_price=P,
+        oracle_price=m,
+        L_active=500_000.0,
+        expected_trade_notional_y=37.5,
+        noise_fee_kappa=kappa,
+        f_min=1e-5,
+        f_max=0.05,
+    )
+    assert quote.fee_y_to_x == pytest.approx(1e-5)
+    # Under fee_only, destabilizing Y->X buys overwhelm stabilizing X->Y sells.
+    fo_xy, fo_yx, _, fo_p = directional_noise_arrival_rates(1.0, quote.fee_x_to_y, quote.fee_y_to_x, kappa)
+    assert fo_yx > fo_xy and fo_p < 0.5
+    # Under all_in_cex, stabilizing X->Y sells exceed overpriced Y->X buys (mean reversion).
+    ai_xy, ai_yx, ai_tot, ai_p = all_in_cex_noise_arrival_rates(
+        1.0, quote.fee_x_to_y, quote.fee_y_to_x, kappa, dex_price=P, oracle_price=m
+    )
+    assert ai_xy > ai_yx
+    assert ai_tot == pytest.approx(ai_xy + ai_yx, rel=1e-15)
+    assert 0.5 < ai_p < 1.0
+
+    # Symmetric reversal when pool is underpriced by -25 bps: stabilizing Y->X buys dominate.
+    P_lo = 1995.0
+    q_lo = betancourt_stationary_optimal_fees(
+        dex_price=P_lo,
+        oracle_price=m,
+        L_active=500_000.0,
+        expected_trade_notional_y=37.5,
+        noise_fee_kappa=kappa,
+        f_min=1e-5,
+        f_max=0.05,
+    )
+    lo_xy, lo_yx, _, lo_p = all_in_cex_noise_arrival_rates(
+        1.0, q_lo.fee_x_to_y, q_lo.fee_y_to_x, kappa, dex_price=P_lo, oracle_price=m
+    )
+    assert lo_yx > lo_xy and 0.0 < lo_p < 0.5
+
+
+def test_all_in_cex_rates_clamp_negative_cost_and_validate_inputs():
+    from core.noise_demand import all_in_cex_noise_arrival_rates
+
+    kappa = math.log(10.0) / 9.0
+    # Zero kappa / zero reference rate preserve exact baseline.
+    assert all_in_cex_noise_arrival_rates(0.8, 0.002, 0.0001, 0.0, dex_price=2050.0, oracle_price=2000.0) == (
+        0.4, 0.4, 0.8, 0.5
+    )
+    assert all_in_cex_noise_arrival_rates(0.0, 0.002, 0.0001, kappa, dex_price=2050.0, oracle_price=2000.0) == (
+        0.0, 0.0, 0.0, 0.5
+    )
+    # Huge profitable gap on 1 bps static fee clamps negative cost at 0 instead of exploding.
+    r_xy, r_yx, tot, p_xy = all_in_cex_noise_arrival_rates(
+        1.0, 0.0001, 0.0001, kappa, dex_price=2100.0, oracle_price=2000.0
+    )
+    assert r_xy == pytest.approx(0.5 * math.exp(kappa), rel=1e-12)
+    assert r_yx < r_xy
+    assert math.isfinite(tot) and 0.5 < p_xy <= 1.0
+
+    # At P == m, c_{X->Y} = fee_x_to_y and c_{Y->X} = fee_y_to_x / (1 - fee_y_to_x).
+    eq_xy, eq_yx, _, _ = all_in_cex_noise_arrival_rates(
+        1.0, 0.0001, 0.001, kappa, dex_price=2000.0, oracle_price=2000.0
+    )
+    assert eq_xy == pytest.approx(0.5, rel=1e-15)
+    expected_yx = 0.5 * math.exp(-kappa * (10000.0 * (0.001 / 0.999) - 1.0))
+    assert eq_yx == pytest.approx(expected_yx, rel=1e-12)
+
+    with pytest.raises(ValueError, match="dex_price"):
+        all_in_cex_noise_arrival_rates(1.0, 0.0001, 0.0001, kappa, dex_price=0.0, oracle_price=2000.0)
+    with pytest.raises(ValueError, match="oracle_price"):
+        all_in_cex_noise_arrival_rates(1.0, 0.0001, 0.0001, kappa, dex_price=2000.0, oracle_price=-1.0)

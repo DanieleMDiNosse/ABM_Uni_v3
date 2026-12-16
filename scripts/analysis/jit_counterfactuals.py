@@ -127,13 +127,13 @@ def historical_inputs(origin):
                 for k in n.keywords if k.arg in ['p_jit', 'N_jit']}
     if disabled != {'p_jit': 0., 'N_jit': 0} or base['p_jit'] != 0 or base['N_jit'] != 0:
         raise ValueError('Historical benchmark was not explicitly JIT off')
-    # Explicit neutral optional defaults only: no response, legacy impact.
-    # Archives/effective configs remain unchanged; current loading records both.
-    # Unknown parameters and changed/non-numeric defaults still fail closed.
-    migration = {'noise_fee_kappa': 0.0, 'external_impact_scale': 1.0}
+    # Explicit neutral optional defaults only: no response, legacy impact, fee-only demand.
+    # Archives/effective configs remain unchanged; current loading records all three.
+    # Unknown parameters and changed/wrong-type defaults still fail closed.
+    migration = {'noise_fee_kappa': 0.0, 'external_impact_scale': 1.0, 'noise_demand_mode': 'fee_only'}
     signature = inspect.signature(b.simulate)
     if (set(signature.parameters)-set(base) != set(migration) or set(base)-set(signature.parameters)
-            or any(type(signature.parameters[key].default) not in (int, float)
+            or any(type(signature.parameters[key].default) is not type(value)
                    or signature.parameters[key].default != value for key, value in migration.items())):
         raise ValueError('Historical parameter signature requires an explicit migration')
     base = base | migration

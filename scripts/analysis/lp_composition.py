@@ -152,10 +152,11 @@ def inputs(c):
         files[c['baseline']+'/'+rel] = digest
     frozen = json.loads((origin/'benchmarks_frozen.json').read_text())
     base,count = b._frozen_base(origin,m['design']['source_scenario'])
-    migration = {'noise_fee_kappa':0., 'external_impact_scale':1.}
+    migration = {'noise_fee_kappa':0., 'external_impact_scale':1., 'noise_demand_mode':'fee_only'}
     sig = inspect.signature(b.simulate)
     if (set(sig.parameters)-set(base) != set(migration) or set(base)-set(sig.parameters)
-            or any(sig.parameters[k].default != value for k,value in migration.items())):
+            or any(type(sig.parameters[k].default) is not type(value)
+                   or sig.parameters[k].default != value for k,value in migration.items())):
         raise ValueError('Current producer needs an explicit A08 parameter migration')
     base = base | migration
     if frozen['Model1']['matched_fees']['toxicity'] != MATCHED:

@@ -191,8 +191,14 @@ Sign convention and spread identity:
 
 - The controller diagnostic signal is the signed log gap $z_t = \log P_t - \log m_t$. When `fee_use_ewma: false` (default for `linear_asymmetric`), the raw block-open $P_t$ is used directly; when `fee_use_ewma: true`, $z_t$ is smoothed via EWMA and evaluated at $P_{\text{eff}} = m_t \exp(\hat{z}_t)$.
 - Both directional targets pass independently through the shared bounded step rule (`fee_step_bps_min`, `fee_step_bps_max`, `[f_min, f_max]`). Set `fee_step_bps_min: 0.0` and `fee_step_bps_max` $\ge 10^4 f_{\max}$ to apply the unconstrained single-block target.
-- Noise-trader arrivals respond directionally to the two committed block-open fees via `core.noise_demand.directional_noise_arrival_rates`:
-  $$\lambda_{X\to Y,t} = \tfrac{1}{2}\,\text{noise\_arrival\_rate}(\lambda_{\text{ref}}, f_{X\to Y,t}, \kappa_{\text{bps}}), \qquad \lambda_{Y\to X,t} = \tfrac{1}{2}\,\text{noise\_arrival\_rate}(\lambda_{\text{ref}}, f_{Y\to X,t}, \kappa_{\text{bps}}).$$
+- Noise-trader arrivals support two explicit regimes via `noise_demand_mode` (default `"fee_only"` for full backward compatibility):
+  - `noise_demand_mode: "fee_only"` (default / A06b): directional fee-only response via `core.noise_demand.directional_noise_arrival_rates`:
+    $$\lambda_{X\to Y,t} = \tfrac{1}{2}\,\text{noise\_arrival\_rate}(\lambda_{\text{ref}}, f_{X\to Y,t}, \kappa_{\text{bps}}), \qquad \lambda_{Y\to X,t} = \tfrac{1}{2}\,\text{noise\_arrival\_rate}(\lambda_{\text{ref}}, f_{Y\to X,t}, \kappa_{\text{bps}}).$$
+    Note: because price-blind noise traders ignore the pool mispricing $P_t - m_t$, combining `fee_only` with non-negative `linear_asymmetric` fees causes one-way destabilizing order flow whenever $|P_t - m_t|/m_t > 1/\alpha$.
+  - `noise_demand_mode: "all_in_cex"` (consistent with the Section 2 HJB of arXiv:2506.02869v3): directional arrival rates respond to the non-negative all-in execution cost relative to the CEX midprice $m_t$ via `core.noise_demand.all_in_cex_noise_arrival_rates`:
+    $$c_{X\to Y,t} = \max\!\left(0,\, 1 - (1 - f_{X\to Y,t})\frac{P_t}{m_t}\right), \qquad c_{Y\to X,t} = \max\!\left(0,\, \frac{P_t}{m_t(1 - f_{Y\to X,t})} - 1\right),$$
+    $$\lambda_{d,t} = \tfrac{1}{2}\,\lambda_{\text{ref}}\exp\!\big(-\kappa_{\text{bps}}(10^4 c_{d,t} - 1)\big), \qquad d \in \{X\to Y,\, Y\to X\}.$$
+    Under `linear_asymmetric`, both directional costs remain strictly positive ($\ge 1/\alpha - O(\epsilon_t)$), so the `max(0, .)` clamp is inactive and non-negative fee flooring self-stabilizes the pool price toward $m_t$.
 - The legacy `fee_series` output records the midpoint of the two directional fees for backward-compatible summaries; actual applied directional fees are returned in `fee_x_to_y_series` and `fee_y_to_x_series`, and directional noise rates in `noise_x_to_y_arrival_rate_series` and `noise_y_to_x_arrival_rate_series`.
 
 ## Shared Update Mechanism

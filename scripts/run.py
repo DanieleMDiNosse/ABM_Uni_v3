@@ -30,7 +30,12 @@ from core.betancourt_fees import (
     expected_trade_notional_y as _expected_trade_notional_y,
 )
 from core.jit import AtomicJITCheckpoint, choose_jit_liquidity
-from core.noise_demand import directional_noise_arrival_rates, noise_arrival_rate
+from core.noise_demand import (
+    VALID_NOISE_DEMAND_MODES,
+    all_in_cex_noise_arrival_rates,
+    directional_noise_arrival_rates,
+    noise_arrival_rate,
+)
 
 PLOTLY_STATIC_WARNING_EMITTED = False
 _DEFAULT_GRID_STYLE = dict(showgrid=True, gridcolor="#e1e1e1", gridwidth=1)
@@ -2227,11 +2232,16 @@ def simulate(
     log_flush_every: int = 200,
     noise_fee_kappa: float = 0.0,  # inverse bps; rate anchored at 1 bps; appended for positional compatibility
     external_impact_scale: float = 1.0,  # dimensionless multiplier of legacy ReferenceMarket kappa, all CEX flows
+    noise_demand_mode: str = "fee_only",  # "fee_only" (legacy/A06b) | "all_in_cex" (Betancourt HJB CEX-relative cost)
 ) -> Dict[str, Any]:
 
     if (type(external_impact_scale) not in (int, float)
             or not math.isfinite(external_impact_scale) or external_impact_scale < 0):
         raise ValueError('external_impact_scale must be a finite nonnegative number (not Boolean)')
+    if not isinstance(noise_demand_mode, str) or noise_demand_mode not in VALID_NOISE_DEMAND_MODES:
+        raise ValueError(
+            f"noise_demand_mode must be one of {VALID_NOISE_DEMAND_MODES}, got {noise_demand_mode!r}"
+        )
     if (type(asymmetric_fee_slope) not in (int, float)
             or not math.isfinite(asymmetric_fee_slope) or asymmetric_fee_slope < 0):
         raise ValueError('asymmetric_fee_slope must be a finite nonnegative number (not Boolean)')
@@ -4240,7 +4250,21 @@ def simulate(
         r_hi = 1.0 - _fee_for_swap_side("X_to_Y")
         # The committed fee is known before intake. The reference rate is not
         # renormalized when demand changes; no additional random draw is added.
-        if fee_mode == "linear_asymmetric":
+        if noise_demand_mode == "all_in_cex":
+            (
+                noise_rate_x_to_y_step,
+                noise_rate_y_to_x_step,
+                noise_lambda_micro_step,
+                noise_p_x_to_y_step,
+            ) = all_in_cex_noise_arrival_rates(
+                noise_lambda_micro,
+                _fee_for_swap_side("X_to_Y"),
+                _fee_for_swap_side("Y_to_X"),
+                noise_fee_kappa,
+                dex_price=float(pool.price),
+                oracle_price=float(ref.m),
+            )
+        elif fee_mode == "linear_asymmetric":
             (
                 noise_rate_x_to_y_step,
                 noise_rate_y_to_x_step,
@@ -4470,7 +4494,7 @@ def simulate(
 
         def maybe_enqueue_noise_trader_intent(m_now: float, event_key=()):
             """Enqueue a noise swap intent (no best-ex check)."""
-            if fee_mode == "linear_asymmetric":
+            if fee_mode == "linear_asymmetric" or noise_demand_mode == "all_in_cex":
                 u_side = (
                     random.random()
                     if indexed is None
@@ -5766,12 +5790,14 @@ def simulate(
                               tau_seconds=tau_seconds_f, tau_legacy=tau_int,
                               market_draw_order='variance_then_independent_price_normal')
         if noise_fee_kappa > 0:
+            if noise_demand_mode == "all_in_cex":
+                nd_model = 'exponential_committed_all_in_cex_1bps_v1'
+            elif fee_mode == "linear_asymmetric":
+                nd_model = 'exponential_committed_directional_fee_1bps_v1'
+            else:
+                nd_model = 'exponential_committed_fee_1bps_v1'
             exogenous_spec['noise_demand'] = dict(
-                model=(
-                    'exponential_committed_directional_fee_1bps_v1'
-                    if fee_mode == "linear_asymmetric"
-                    else 'exponential_committed_fee_1bps_v1'
-                ),
+                model=nd_model,
                 kappa=noise_fee_kappa,
                 reference_fee_bps=1.0, reference_rate_per_second=noise_lambda_micro,
                 rate_is_endogenous=True)

@@ -1,4 +1,6 @@
-# Local technical pilot for the Betancourt directional dynamic fee paper campaign.
+# Local technical pilot for the Betancourt directional dynamic fee appendix campaign.
+# Uses noise_demand_mode: all_in_cex (CEX-relative all-in execution cost, matching
+# Baggiani-Herdegen-Sánchez-Betancourt HJB Section 2).
 # Horizon T=200 (burn-in 40, post-burn-in [40, 200)), 1 calibration seed + 1 evaluation seed.
 # Total unique runs: 6 calibration + 26 evaluation = 32 runs (2 workers).
 # Disjoint from historical Feller seeds (21001..22010) and production seeds (41001..42010).
@@ -6,6 +8,7 @@ schema_version: 1
 contract: betancourt_campaign_v1
 scope: pilot_200_40_2w
 source_scenario: configs/scenarios/jedc_revision_feller_v1.yml
+noise_demand_mode: all_in_cex
 sensitivities: [moderate, strong]
 static_bps: [5, 10, 15, 30]
 calibration_seeds: [41901]

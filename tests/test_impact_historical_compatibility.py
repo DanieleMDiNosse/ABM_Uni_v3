@@ -9,7 +9,7 @@ from scripts.analysis import jit_counterfactuals as j
 
 def test_historical_reader_records_both_neutral_defaults():
     _, base, _, evidence = j.historical_inputs(j.ROOT / j.BASELINE)
-    expected = {'noise_fee_kappa': 0.0, 'external_impact_scale': 1.0}
+    expected = {'noise_fee_kappa': 0.0, 'external_impact_scale': 1.0, 'noise_demand_mode': 'fee_only'}
     assert evidence['parameter_migration'] == expected
     assert {key: base[key] for key in expected} == expected
     assert evidence['historical_producer_equals_current'] is False

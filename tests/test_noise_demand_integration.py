@@ -144,7 +144,7 @@ def test_new_keyword_does_not_shift_existing_positional_parameters():
     import inspect
 
     names = list(inspect.signature(simulate).parameters)
-    assert names[-3:] == ['log_flush_every', 'noise_fee_kappa', 'external_impact_scale']
+    assert names[-4:] == ['log_flush_every', 'noise_fee_kappa', 'external_impact_scale', 'noise_demand_mode']
 
 
 def test_historical_bridge_explicitly_migrates_only_neutral_defaults():
@@ -152,5 +152,44 @@ def test_historical_bridge_explicitly_migrates_only_neutral_defaults():
 
     _, base, _, evidence = j.historical_inputs(j.ROOT/j.BASELINE)
     assert base['noise_fee_kappa'] == 0.
-    assert evidence['parameter_migration'] == {'noise_fee_kappa': 0., 'external_impact_scale': 1.}
+    assert base['noise_demand_mode'] == 'fee_only'
+    assert evidence['parameter_migration'] == {
+        'noise_fee_kappa': 0.,
+        'external_impact_scale': 1.,
+        'noise_demand_mode': 'fee_only',
+    }
     assert evidence['historical_producer_equals_current'] is False
+
+
+def test_all_in_cex_noise_demand_mode_integration_and_validation(tmp_path):
+    from core.noise_demand import all_in_cex_noise_arrival_rates
+
+    kappa = math.log(2.0) / 9.0
+    sim_params = parameters(
+        tmp_path / 'all_in_cex',
+        T=6,
+        fee_mode='linear_asymmetric',
+        f0=0.0013,
+        f_min=1e-5,
+        f_max=0.05,
+        noise_fee_kappa=kappa,
+        noise_demand_mode='all_in_cex',
+        noise_trades_per_second=0.4,
+    )
+    out = simulate(**sim_params)
+    dex = out['DEX_price']
+    cex = out['CEX_price']
+    f_xy = out['fee_x_to_y_series']
+    f_yx = out['fee_y_to_x_series']
+    for t in range(1, 6):
+        exp_xy, exp_yx, exp_tot, _ = all_in_cex_noise_arrival_rates(
+            0.4, f_xy[t], f_yx[t], kappa, dex_price=dex[t - 1], oracle_price=cex[t - 1]
+        )
+        assert out['noise_x_to_y_arrival_rate_series'][t] == pytest.approx(exp_xy, rel=1e-12)
+        assert out['noise_y_to_x_arrival_rate_series'][t] == pytest.approx(exp_yx, rel=1e-12)
+        assert out['noise_arrival_rate_series'][t] == pytest.approx(exp_tot, rel=1e-12)
+    meta = json.loads(Path(out['rng_protocol']['receipt_path']).read_text())
+    assert meta['effective_exogenous_spec']['noise_demand']['model'] == 'exponential_committed_all_in_cex_1bps_v1'
+
+    with pytest.raises(ValueError, match='noise_demand_mode'):
+        simulate(**parameters(tmp_path / 'bad_mode', noise_demand_mode='invalid_mode'))
